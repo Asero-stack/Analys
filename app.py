@@ -74,9 +74,13 @@ def sok(fras):
 
 with st.sidebar:
     st.header("Välj aktie")
-    fras = st.text_input("Sök bolag eller ticker", value="Apple",
+    fran_hemsidan = st.query_params.get("ticker", "")
+    fras = st.text_input("Sök bolag eller ticker", value=fran_hemsidan or "Apple",
                          help="Svenska aktier har ändelsen .ST, t.ex. VOLV-B.ST")
     traffar = sok(fras) if fras else []
+    exakt = [t for t in traffar if t[0] and t[0].upper() == fras.strip().upper()]
+    if exakt:
+        traffar = exakt + [t for t in traffar if t not in exakt]
     if traffar:
         val = st.selectbox("Träffar", traffar, format_func=lambda t: f"{t[1]} ({t[0]}, {t[2]})")
         ticker = val[0]
