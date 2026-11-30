@@ -5,6 +5,7 @@ import streamlit as st
 
 import data
 import portfolj as P
+import sokruta
 
 GRON, GUL, ROD, BLA = "#0F766E", "#A16207", "#C2410C", "#1F4FE0"
 PALETT = ["#1F4FE0", "#0F766E", "#A16207", "#C2410C", "#7C3AED", "#0891B2", "#DB2777", "#4D7C0F", "#9AA3B2", "#334155"]
@@ -64,9 +65,20 @@ def visa():
                        index=["SEK", "USD", "EUR"].index(st.query_params.get("bas", "SEK"))
                        if st.query_params.get("bas", "SEK") in ["SEK", "USD", "EUR"] else 0)
 
+    st.markdown("**Lägg till innehav**")
+    n = st.session_state.get("pf_sok_n", 0)
+    rad = st.columns([3, 1, 1.3, 1], vertical_alignment="bottom")
+    with rad[0]:
+        vald = sokruta.valj_aktie(f"pf_sok_{n}", "Bolag")
+    ny_antal = rad[1].number_input("Antal aktier", min_value=0.0, step=1.0, format="%g", key=f"pf_antal_{n}")
+    ny_gav = rad[2].number_input("Anskaffningskurs (valfri)", min_value=0.0, format="%.2f", key=f"pf_gav_{n}")
+    lagg_till = rad[3].button("Lägg till", type="primary", width="stretch", disabled=not (vald and ny_antal > 0))
+    if vald:
+        st.caption(f"Valt: {sokruta.flagga(vald)} **{vald}**" + ("" if ny_antal > 0 else " – fyll i antal aktier"))
+
     st.markdown("**Innehav**")
-    st.caption("Ticker som på Yahoo: svenska aktier slutar på .ST (VOLV-B.ST, INVE-B.ST), amerikanska skrivs utan "
-               "ändelse (AAPL). Anskaffningskurs per aktie i aktiens egen valuta är valfri – med den räknas vinst/förlust.")
+    st.caption("Ändra antal direkt i tabellen. Ta bort en rad genom att markera den till vänster och trycka på "
+               "papperskorgen. Anskaffningskurs anges per aktie i aktiens egen valuta.")
     if "pf_start" not in st.session_state:
         st.session_state["pf_start"] = _start_tabell()
     tab = st.data_editor(
@@ -76,6 +88,13 @@ def visa():
             "Antal": st.column_config.NumberColumn("Antal aktier", min_value=0.0, step=1.0, format="%g", required=True),
             "Anskaffningskurs": st.column_config.NumberColumn("Anskaffningskurs (valfri)", min_value=0.0, format="%.2f"),
         })
+
+    if lagg_till and vald and ny_antal > 0:
+        ny_rad = pd.DataFrame([{"Ticker": vald, "Antal": float(ny_antal), "Anskaffningskurs": float(ny_gav) if ny_gav else None}])
+        st.session_state["pf_start"] = pd.concat([tab, ny_rad], ignore_index=True)
+        st.session_state.pop("innehav_editor", None)
+        st.session_state["pf_sok_n"] = n + 1
+        st.rerun()
 
     k1, k2 = st.columns([1, 1])
     uppladd = k2.file_uploader("Ladda upp portfölj (CSV)", type="csv", label_visibility="collapsed")
@@ -105,7 +124,7 @@ def visa():
             innehav.append({"ticker": t, "antal": antal, "gav": float(gav) if gav and pd.notna(gav) else None})
 
     if not innehav:
-        st.info("Lägg till minst ett innehav i tabellen ovan. Klicka på + under tabellen för en ny rad.")
+        st.info("Sök upp ett bolag ovan, fyll i antal aktier och klicka på Lägg till.")
         return
 
     k1.download_button("Ladda ner portföljen (CSV)", tab.to_csv(index=False).encode("utf-8"),
@@ -149,6 +168,7 @@ def visa():
         vis = ok[["Namn", "Ticker", "Antal", "Kurs", "Valuta", "Värde", "Vikt", "Sektor", "Direktavkastning", "Vinst %"]].copy()
         for kol in ("Vikt", "Direktavkastning", "Vinst %"):
             vis[kol] = vis[kol] * 100
+        vis.insert(0, "Land", vis["Ticker"].map(sokruta.flagga))
         st.dataframe(vis, hide_index=True, width="stretch", column_config={
             "Kurs": st.column_config.NumberColumn(format="%.2f"),
             "Värde": st.column_config.NumberColumn(f"Värde ({bas})", format="%.0f"),

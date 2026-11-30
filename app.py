@@ -11,6 +11,7 @@ import data
 import fundamenta as F
 import vy_bedomning
 import vy_portfolj
+import sokruta
 
 st.set_page_config(page_title="Fundamental analys", layout="wide")
 
@@ -87,20 +88,17 @@ if st.query_params.get("vy") == "portfolj":
 
 with st.sidebar:
     st.header("Välj aktie")
-    fran_hemsidan = st.query_params.get("ticker", "")
-    fras = st.text_input("Sök bolag eller ticker", value=fran_hemsidan or "Apple",
-                         help="Svenska aktier har ändelsen .ST, t.ex. VOLV-B.ST")
-    traffar = sok(fras) if fras else []
-    exakt = [t for t in traffar if t[0] and t[0].upper() == fras.strip().upper()]
-    if exakt:
-        traffar = exakt + [t for t in traffar if t not in exakt]
-    if traffar:
-        val = st.selectbox("Träffar", traffar, format_func=lambda t: f"{t[1]} ({t[0]}, {t[2]})")
-        ticker = val[0]
-    else:
-        ticker = fras.strip().upper()
-        if fras:
-            st.caption("Ingen träff i sökningen – använder texten som ticker.")
+    vald = sokruta.valj_aktie("sok_aktie", "Sök bolag eller ticker")
+    if vald:
+        st.session_state["vald_ticker"] = vald
+    if not st.session_state.get("vald_ticker"):
+        fran_hemsidan = st.query_params.get("ticker", "").strip()
+        if fran_hemsidan:
+            traffar = sok(fran_hemsidan)
+            exakt = [t for t in traffar if t[0] and t[0].upper() == fran_hemsidan.upper()]
+            st.session_state["vald_ticker"] = (exakt or traffar or [(fran_hemsidan.upper(),)])[0][0]
+    ticker = st.session_state.get("vald_ticker") or "AAPL"
+    st.caption(f"Visar: {sokruta.flagga(ticker)} **{ticker}**")
     if st.button("Hämta färsk data nu", width="stretch"):
         st.cache_data.clear()
 

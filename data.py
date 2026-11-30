@@ -29,7 +29,7 @@ def sok(fras: str, antal: int = 8):
     quotes = _safe(lambda: yf.Search(fras.strip(), max_results=antal).quotes, [])
     ut = []
     for q in quotes:
-        if q.get("quoteType") not in (None, "EQUITY"):
+        if q.get("quoteType") not in (None, "EQUITY", "ETF"):
             continue
         namn = q.get("longname") or q.get("shortname") or q.get("symbol")
         ut.append((q.get("symbol"), namn, q.get("exchDisp") or q.get("exchange") or ""))
