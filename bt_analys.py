@@ -153,3 +153,79 @@ def sakra(res, sam, horisont, troskel, andel, provade):
                 "**Testa en lägre tröskel** för att se om det blir ännu bättre – men akta dig för för många försök."]
     return {"dom": dom, "farg": farg, "rubrik": rubrik, "ingress": ingress, "varfor": varfor,
             "palitlighet": _palitlighet(res, sam, provade, "sakra"), "inte": inte, "gora": gora}
+
+
+def hogsta(sam, hand, n, tyst_ar, provade):
+    """Tolkning av händelsestudien 'ny n-dagars högsta efter lång tystnad'."""
+    rad = sam.set_index("Horisont")
+    huvud = "1 år" if "1 år" in rad.index else ("6 månader" if "6 månader" in rad.index else rad.index[-1])
+    h = rad.loc[huvud]
+    antal = int(rad["Signaler"].max())
+    mot = h["Mot normalläge"]
+    if antal < 20:
+        dom, farg = "För få signaler", "gul"
+        rubrik = f"Bara {antal} signaler – för få för att säga om signalen fungerar."
+    elif mot > 0.02 and h["Andel positiva"] > 0.55:
+        dom, farg = "Signalen har fungerat", "gron"
+        rubrik = f"Efter en signal steg aktierna i snitt {_pe(mot)} mer än normalt på {huvud.lower()}."
+    elif mot < -0.02:
+        dom, farg = "Signalen har inte fungerat", "rod"
+        rubrik = f"Efter en signal gick aktierna i snitt {_pe(mot)} sämre än normalt på {huvud.lower()}."
+    else:
+        dom, farg = "Ingen tydlig fördel", "gul"
+        rubrik = f"Efter en signal gick aktierna ungefär som vanligt ({_pe(mot)} mot normalläget på {huvud.lower()})."
+    delar = [f"{k.lower()} {_p(rad.loc[k, 'Snitt'], 1, True)}" for k in rad.index]
+    ingress = (f"{antal} gånger slog en aktie ny {n}-dagars högsta för första gången på {str(tyst_ar).replace('.', ',')} år. "
+               f"Snittavkastning efter signalen: " + ", ".join(delar) + ".")
+
+    varfor = []
+    kort = rad.loc["1 månad"] if "1 månad" in rad.index else None
+    if kort is not None:
+        varfor.append(f"**På kort sikt (1 månad)** gick aktierna {_p(kort['Snitt'], 1, True)} i snitt, mot "
+                      f"{_p(kort['Normalläge'], 1, True)} normalt. Andel positiva: {_p(kort['Andel positiva'], 0)}.")
+    varfor.append(f"**På {huvud.lower()}** gick aktierna {_p(h['Snitt'], 1, True)} i snitt mot {_p(h['Normalläge'], 1, True)} "
+                  f"normalt, och slog index i {_p(h['Slog index'], 0)} av fallen.")
+    if mot > 0:
+        varfor.append("**Det stämmer med forskningen om momentum:** aktier nära sina högsta nivåer har historiskt fortsatt "
+                      "att gå bättre än andra (George & Hwang 2004), och trender tenderar att hålla i sig ett tag "
+                      "(Moskowitz, Ooi & Pedersen 2012).")
+    else:
+        varfor.append("**Forskningen pekar annars åt andra hållet:** aktier nära sina högsta nivåer har historiskt fortsatt "
+                      "att gå bättre (George & Hwang 2004). Att det inte syns här kan bero på få signaler eller på att "
+                      "kravet på två års tystnad fångar bolag i svag form.")
+
+    pal = []
+    pal.append(("bra" if antal >= 50 else "varning" if antal < 20 else "neutral",
+                f"Testet bygger på {antal} signaler. " + ("Det är ett rimligt underlag." if antal >= 50 else
+                "Det är lite – ett par enstaka affärer kan påverka snittet mycket.")))
+    t = h["t-värde"]
+    if t == t:  # inte NaN
+        pal.append(("bra" if abs(t) >= 3 else "neutral" if abs(t) >= 2 else "varning",
+                    f"t-värdet är {str(round(t, 1)).replace('.', ',')}. "
+                    + ("Det är över 3 – starkt statistiskt stöd." if abs(t) >= 3 else
+                       "Det är under 3, så resultatet kan vara slump (Harvey, Liu & Zhu 2016 föreslår minst 3)." )))
+    if len(hand) >= 10 and huvud in hand:
+        grans = hand["start"].min() + (hand["start"].max() - hand["start"].min()) * 0.7
+        tidig, sen = hand[hand["start"] <= grans][huvud].dropna(), hand[hand["start"] > grans][huvud].dropna()
+        if len(tidig) and len(sen):
+            samma = np.sign(tidig.mean() - h["Normalläge"]) == np.sign(sen.mean() - h["Normalläge"])
+            pal.append(("bra" if samma else "varning",
+                        f"Tidiga signaler gav {_p(tidig.mean(), 1, True)}, senare {_p(sen.mean(), 1, True)}. "
+                        + ("Samma riktning – resultatet verkar stabilt." if samma else "Olika riktning – resultatet är inte stabilt.")))
+    if provade > 3:
+        pal.append(("varning", f"Du har provat {provade} olika inställningar. Ju fler försök, desto större risk att det "
+                               "bästa resultatet är tur."))
+
+    inte = [
+        "**Överlevnadsbias.** Testet använder dagens OMXS30-bolag. Bolag som åkt ur indexet eller gått dåligt saknas, "
+        "vilket gör resultatet något för optimistiskt.",
+        "**Index utan utdelningar.** Aktiernas avkastning inkluderar utdelningar men OMXS30-indexet (^OMX) gör det inte, så "
+        "jämförelsen mot index blir något för positiv för aktierna. Jämförelsen mot normalläget är rättvisare.",
+        "**Courtage och spread** är inte medräknade. På kort sikt (1 vecka) kan de äta upp hela skillnaden.",
+    ]
+    gora = ["**Följ upp signalen \"på papper\"** i journalen i några månader innan du använder den med riktiga pengar.",
+            "**Kombinera med regelboken:** en signal ersätter inte checklistan innan köp.",
+            "**Testa en kortare tystnadsperiod** (t.ex. 1 år) för fler signaler – men bestäm dig i förväg, inte efter "
+            "att ha sett resultatet."]
+    return {"dom": dom, "farg": farg, "rubrik": rubrik, "ingress": ingress, "varfor": varfor,
+            "palitlighet": pal, "inte": inte, "gora": gora}

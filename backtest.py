@@ -187,3 +187,93 @@ def sammanfatta(res: pd.DataFrame, kol_a, kol_b):
     for p, g in res.groupby("period"):
         delar[p] = en(g)
     return pd.DataFrame(delar).T
+
+
+# ---------- C. Händelsestudie: ny 100-dagars högsta efter lång tystnad ----------
+
+OMXS30 = ["ABB.ST", "ADDT-B.ST", "ALFA.ST", "ASSA-B.ST", "AZN.ST", "ATCO-A.ST", "BOL.ST", "EPI-A.ST", "EQT.ST",
+          "ERIC-B.ST", "ESSITY-B.ST", "EVO.ST", "HM-B.ST", "HEXA-B.ST", "INDU-C.ST", "INVE-B.ST", "LIFCO-B.ST",
+          "NIBE-B.ST", "NDA-SE.ST", "SAAB-B.ST", "SAND.ST", "SEB-A.ST", "SKA-B.ST", "SKF-B.ST", "SCA-B.ST",
+          "SHB-A.ST", "SWED-A.ST", "TEL2-B.ST", "TELIA.ST", "VOLV-B.ST"]
+HORISONTER = {"1 vecka": 5, "1 månad": 21, "6 månader": 126, "1 år": 252}
+
+
+def hogsta_signaler(df, n=100, tyst_dagar=504):
+    """Dagar då stängningskursen för första gången på `tyst_dagar` handelsdagar slår högsta stängning de senaste n dagarna."""
+    close = df["Close"]
+    ny_hogsta = (close > close.shift(1).rolling(n).max()).fillna(False).values
+    sign = []
+    senaste = -10 ** 9
+    for i in np.where(ny_hogsta)[0]:
+        if i >= n + tyst_dagar and i - senaste > tyst_dagar:
+            sign.append(i)
+        senaste = i
+    return sign
+
+
+def _fram_avk(df, i, h):
+    """Köp på nästa dags öppning, sälj på stängning h handelsdagar efter signalen."""
+    if i + h >= len(df) or i + 1 >= len(df):
+        return np.nan
+    return float(df["Close"].iloc[i + h] / df["Open"].iloc[i + 1] - 1)
+
+
+def _index_avk(idx, fran, till):
+    if idx is None or idx.empty:
+        return np.nan
+    a = idx["Open"].asof(fran)
+    b = idx["Close"].asof(till)
+    return float(b / a - 1) if a and b and not np.isnan(a) and not np.isnan(b) else np.nan
+
+
+def kor_hogsta(kurser: dict, index_df, start_ar, n=100, tyst_ar=2.0):
+    tyst = int(round(tyst_ar * 252))
+    handelser, normal = [], []
+    for ticker, df in kurser.items():
+        if df is None or len(df) < n + tyst + 30:
+            continue
+        for i in hogsta_signaler(df, n, tyst):
+            if df.index[i] < pd.Timestamp(f"{start_ar}-01-01"):
+                continue
+            rad = {"ticker": ticker, "start": df.index[i], "kurs": float(df["Close"].iloc[i])}
+            for namn, h in HORISONTER.items():
+                r = _fram_avk(df, i, h)
+                rad[namn] = r
+                if not np.isnan(r):
+                    ri = _index_avk(index_df, df.index[i + 1], df.index[i + h])
+                    rad[f"index {namn}"] = ri
+            handelser.append(rad)
+        # Normalläge: genomsnittlig avkastning från vilken dag som helst i samma aktie och period
+        sub = df[df.index >= pd.Timestamp(f"{start_ar}-01-01")]
+        if len(sub) > 300:
+            o, c = df["Open"].values, df["Close"].values
+            forsta = df.index.get_loc(sub.index[0])
+            for namn, h in HORISONTER.items():
+                idxs = np.arange(max(forsta, 1), len(df) - h - 1, 5)
+                if len(idxs):
+                    normal.append({"ticker": ticker, "horisont": namn,
+                                   "avk": float(np.mean(c[idxs + h] / o[idxs + 1] - 1)),
+                                   "andel_pos": float(np.mean(c[idxs + h] / o[idxs + 1] - 1 > 0))})
+    return pd.DataFrame(handelser), pd.DataFrame(normal)
+
+
+def sammanfatta_hogsta(hand: pd.DataFrame, normal: pd.DataFrame):
+    rader = []
+    for namn in HORISONTER:
+        r = hand[namn].dropna() if namn in hand else pd.Series(dtype=float)
+        if r.empty:
+            continue
+        idx = hand.loc[r.index, f"index {namn}"] if f"index {namn}" in hand else pd.Series(dtype=float)
+        mot_index = (r - idx).dropna()
+        norm = normal[normal["horisont"] == namn]
+        # jämför med samma aktiers normalläge, viktat efter hur många signaler varje aktie gav
+        vikter = hand.loc[r.index, "ticker"].value_counts()
+        nm = norm.set_index("ticker")["avk"].reindex(vikter.index)
+        normal_avk = float((nm * vikter).sum() / vikter[nm.notna()].sum()) if nm.notna().any() else np.nan
+        t = float(r.mean() / (r.std(ddof=1) / np.sqrt(len(r)))) if len(r) > 2 and r.std() > 0 else np.nan
+        rader.append({"Horisont": namn, "Signaler": len(r), "Snitt": float(r.mean()), "Median": float(r.median()),
+                      "Andel positiva": float((r > 0).mean()), "Normalläge": normal_avk,
+                      "Mot normalläge": float(r.mean() - normal_avk) if not np.isnan(normal_avk) else np.nan,
+                      "Slog index": float((mot_index > 0).mean()) if len(mot_index) else np.nan,
+                      "Mot index": float(mot_index.mean()) if len(mot_index) else np.nan, "t-värde": t})
+    return pd.DataFrame(rader)

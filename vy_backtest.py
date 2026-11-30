@@ -165,8 +165,12 @@ def visa():
                "på flera aktier och index – så att resultatet inte hänger på en enda lyckad period.")
 
     test = st.radio("Vilken regel vill du testa?",
-                    ["GAV-principen: köp i steg vid stöd (regel 7)", "Säkra vinst vid +30 % (regel 4)"],
+                    ["GAV-principen: köp i steg vid stöd (regel 7)", "Säkra vinst vid +30 % (regel 4)",
+                     "Ny 100-dagars högsta efter 2 års tystnad (OMXS30)"],
                     horizontal=True)
+    if test.startswith("Ny 100"):
+        _visa_hogsta()
+        return
 
     st.markdown("**Aktier och index att testa på**")
     valda = st.session_state.setdefault("bt_valda", ["^OMX", "^GSPC", "^NDX", "VOLV-B.ST", "ATCO-A.ST", "INVE-B.ST"])
@@ -292,5 +296,98 @@ def visa():
             st.caption("Så räknas det: köp på startdagen. Varje gång högsta kursen når +X % över förra försäljningsnivån "
                        "säljs en andel av det som finns kvar; pengarna ligger sedan kvar som kontanter utan ränta.")
 
+    st.caption("Historisk avkastning är ingen garanti för framtida avkastning. Utbildning och analysverktyg, inte "
+               "finansiell rådgivning.")
+
+
+def _visa_hogsta():
+    st.markdown("Köp en aktie i OMXS30 dagen efter att den slagit **ny högsta kurs på 100 dagar för första gången på "
+                "2 år**. Hur gick det sedan efter 1 vecka, 1 månad, 6 månader och 1 år – jämfört med hur aktien normalt går "
+                "och jämfört med index?")
+    valda = st.session_state.setdefault("hg_valda", list(B.OMXS30))
+    valda = st.multiselect("Aktier (förvalt: dagens OMXS30-bolag)", list(dict.fromkeys(B.OMXS30 + valda)), default=valda,
+                           format_func=_namn)
+    st.session_state["hg_valda"] = valda
+    k = st.columns(3)
+    n = k[0].number_input("Ny högsta på (dagar)", 20, 500, 100, 10)
+    tyst = k[1].number_input("För första gången på (år)", 0.5, 5.0, 2.0, 0.5)
+    start_ar = k[2].number_input("Signaler från år", 1995, 2025, 2003)
+    nyckel = ("hogsta", tuple(valda), n, tyst, start_ar)
+    if st.button("Kör backtest", type="primary"):
+        st.session_state["bt_kor"] = nyckel
+    if st.session_state.get("bt_kor") != nyckel:
+        st.info("Klicka på Kör backtest. Första körningen hämtar 30 aktiers historik och tar en stund.")
+        return
+    with st.spinner("Hämtar kurshistorik för alla bolag …"):
+        kurser = {t: _kurser(t) for t in valda}
+        index_df = _kurser("^OMX")
+    provade = _forsok_raknare(nyckel)
+    hand, normal = B.kor_hogsta(kurser, index_df, start_ar, n, tyst)
+    if hand.empty:
+        st.warning("Inga signaler hittades. Prova en kortare tystnadsperiod eller ett tidigare startår.")
+        return
+    sam = B.sammanfatta_hogsta(hand, normal)
+    an = A.hogsta(sam, hand, n, tyst, provade)
+    _slutsats(an)
+
+    # Staplar: efter signal mot normalläge, per horisont
+    d = pd.concat([pd.DataFrame({"Horisont": sam["Horisont"], "Typ": "Efter signal", "varde": sam["Snitt"]}),
+                   pd.DataFrame({"Horisont": sam["Horisont"], "Typ": "Normalläge", "varde": sam["Normalläge"]})])
+    d["etikett"] = d["varde"].map(lambda x: _pct(x, 1, True))
+    bas = alt.Chart(d).encode(x=alt.X("Horisont:N", sort=list(B.HORISONTER), title=None, axis=alt.Axis(labelAngle=0, labelFontSize=13)),
+                              xOffset=alt.XOffset("Typ:N", sort=["Normalläge", "Efter signal"]),
+                              y=alt.Y("varde:Q", title=None, axis=alt.Axis(format="%")))
+    ch = bas.mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5).encode(
+        color=alt.Color("Typ:N", scale=alt.Scale(domain=["Normalläge", "Efter signal"], range=[GRA, BLA]),
+                        legend=alt.Legend(title=None, orient="bottom"))) + \
+        bas.mark_text(dy=-9, fontWeight="bold").encode(text="etikett:N")
+    st.markdown("**Snittavkastning efter signalen jämfört med normalläget**")
+    st.altair_chart(ch.properties(height=280), width="stretch")
+    st.caption("Normalläge = hur samma aktier i snitt gick från vilken dag som helst under samma period.")
+
+    sista = sam.iloc[-1]
+    m = st.columns(4)
+    m[0].metric("Antal signaler", int(sam["Signaler"].max()))
+    m[1].metric(f"Positiva efter {sista['Horisont']}", _pct(sista["Andel positiva"], 0))
+    m[2].metric(f"Slog index efter {sista['Horisont']}", _pct(sista["Slog index"], 0))
+    m[3].metric("Senaste signal", f"{hand['start'].max():%Y-%m-%d}")
+    _analys(an)
+
+    with st.expander("Detaljer: tabell, alla signaler och exempel"):
+        vis = sam.copy()
+        for kol in ("Snitt", "Median", "Normalläge", "Mot normalläge", "Mot index"):
+            vis[kol] = vis[kol].map(lambda x: _pct(x, 1, True))
+        for kol in ("Andel positiva", "Slog index"):
+            vis[kol] = vis[kol].map(lambda x: _pct(x, 0))
+        vis["t-värde"] = vis["t-värde"].map(lambda x: "–" if x != x else str(round(x, 1)).replace(".", ","))
+        st.dataframe(vis, hide_index=True, width="stretch")
+        lista = hand[["start", "ticker"] + list(B.HORISONTER)].sort_values("start", ascending=False).copy()
+        lista["ticker"] = lista["ticker"].map(_namn)
+        lista["start"] = lista["start"].dt.strftime("%Y-%m-%d")
+        for kol in B.HORISONTER:
+            lista[kol] = lista[kol].map(lambda x: _pct(x, 1, True))
+        st.markdown("**Alla signaler**")
+        st.dataframe(lista.rename(columns={"start": "Datum", "ticker": "Aktie"}), hide_index=True, width="stretch")
+        st.markdown("**Exempel**")
+        alt_val = [f"{r.start:%Y-%m-%d} · {r.ticker}" for r in hand.sort_values("start", ascending=False).itertuples()]
+        val = st.selectbox("Välj signal", alt_val)
+        dat, tick = val.split(" · ")
+        df = kurser[tick]
+        t0 = pd.Timestamp(dat)
+        bit = df.loc[t0 - pd.Timedelta(days=int((tyst + 0.5) * 365)):t0 + pd.Timedelta(days=365), ["Close"]].copy()
+        bit["Högsta 100 d"] = df["Close"].shift(1).rolling(n).max().reindex(bit.index)
+        bit = bit.reset_index().melt("Date" if "Date" in bit.reset_index().columns else bit.reset_index().columns[0],
+                                     var_name="Serie", value_name="Kurs")
+        bit.columns = ["datum", "Serie", "Kurs"]
+        lin = alt.Chart(bit).mark_line().encode(x=alt.X("datum:T", title=None),
+                                                y=alt.Y("Kurs:Q", title=None, scale=alt.Scale(zero=False)),
+                                                color=alt.Color("Serie:N", scale=alt.Scale(range=["#0E1726", GRA]),
+                                                                legend=alt.Legend(title=None, orient="bottom")))
+        mark = alt.Chart(pd.DataFrame({"x": [t0]})).mark_rule(color=BLA, strokeWidth=2).encode(x="x:T")
+        st.altair_chart((lin + mark).properties(height=260), width="stretch")
+        st.caption("Blå linje = signaldagen. Grå linje = högsta stängningskurs de senaste dagarna; signal när kursen bryter över den.")
+        st.caption(f"Så räknas det: signal när stängningskursen överstiger högsta stängningen de senaste {n} dagarna, och "
+                   f"aktien inte gjort det på {str(tyst).replace('.', ',')} år. Köp på nästa dags öppningskurs, avkastning "
+                   "till stängningskursen efter 5, 21, 126 respektive 252 handelsdagar. Utdelningar ingår i aktiernas avkastning.")
     st.caption("Historisk avkastning är ingen garanti för framtida avkastning. Utbildning och analysverktyg, inte "
                "finansiell rådgivning.")
