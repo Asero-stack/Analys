@@ -1,0 +1,155 @@
+"""Skriver en tolkning av backtestens resultat i klartext.
+
+Reglerna nedan är öppna tumregler: de avgör rubrik, färg och vilka förklaringar som visas.
+"""
+import numpy as np
+
+
+def _p(x, dec=1, sign=False):
+    if x is None or (isinstance(x, float) and np.isnan(x)):
+        return "–"
+    s = f"{x * 100:.{dec}f} %".replace(".", ",").replace("-", "−")
+    return "+" + s if sign and x > 0 else s
+
+
+def _pe(x, dec=1, sign=True):
+    """Procentenheter."""
+    s = f"{x * 100:.{dec}f}".replace(".", ",").replace("-", "−")
+    return ("+" + s if sign and x > 0 else s) + " procentenheter"
+
+
+def _palitlighet(res, sam, provade, kol_namn):
+    ut = []
+    n = len(res)
+    if {"Utvecklingsperiod", "Testperiod"} <= set(sam.index):
+        u, t = sam.loc["Utvecklingsperiod", "Medelskillnad"], sam.loc["Testperiod", "Medelskillnad"]
+        if np.sign(u) == np.sign(t):
+            ut.append(("bra", f"Resultatet pekar åt samma håll i utvecklingsperioden ({_pe(u)}) och i testperioden ({_pe(t)}). "
+                              "Det tyder på att det inte är en slump."))
+        else:
+            ut.append(("varning", f"Resultatet byter riktning mellan utvecklingsperioden ({_pe(u)}) och testperioden ({_pe(t)}). "
+                                  "Regeln har inte fungerat stabilt över tid – dra inga stora slutsatser."))
+    per = res.groupby("ticker")["skillnad"].mean()
+    if len(per) >= 2:
+        bra = int((per > 0).sum())
+        ton = "bra" if bra in (0, len(per)) else "neutral"
+        start = (f"Regeln var sämre på alla {len(per)} aktier och index. " if bra == 0 else
+                 f"Regeln var bättre på alla {len(per)} aktier och index. " if bra == len(per) else
+                 f"Regeln var bättre på {bra} av {len(per)} aktier och index. ")
+        ut.append((ton, start
+                        + ("Samma utfall överallt gör resultatet mer trovärdigt." if ton == "bra" else
+                           "Resultatet skiljer sig mellan aktierna, så det beror delvis på vilken aktie det gäller.")))
+    ut.append(("bra" if n >= 300 else "neutral",
+               f"Testet bygger på {n} startdatum" + (" – ett stort underlag." if n >= 300 else " – ett ganska litet underlag.")))
+    if provade > 3:
+        ut.append(("varning", f"Du har provat {provade} olika inställningar. Ju fler försök, desto större risk att det bästa "
+                              "resultatet bara är tur (Harvey, Liu & Zhu 2016)."))
+    return ut
+
+
+def gav(res, sam, horisont, vikter, provade):
+    h = sam.loc["Hela perioden"]
+    vann, diff = h["Andel där regeln vann"], h["Medelskillnad"]
+    direkt, steg = h["direkt"], h["steg"]
+    oinv = float(res["oinvesterat"].mean())
+    f2 = float(res["fylld_2"].mean())
+    f3 = float(res["fylld_3"].mean()) if res["fylld_3"].notna().any() else None
+    snitt = float(res["snittkurs_mot_start"].mean())
+
+    if diff > 0.005 and vann > 0.55:
+        dom, farg = "Regeln fungerade", "gron"
+        rubrik = f"Att köpa i steg gav i snitt {_pe(diff)} bättre resultat än att köpa allt direkt."
+    elif diff < -0.005 and vann < 0.45:
+        dom, farg = "Regeln fungerade inte", "rod"
+        rubrik = f"Att köpa i steg gav i snitt {_pe(diff)} sämre resultat än att köpa allt direkt."
+    else:
+        dom, farg = "Ingen tydlig skillnad", "gul"
+        rubrik = "Att köpa i steg och att köpa allt direkt gav ungefär samma resultat."
+    ingress = (f"Efter {horisont} månader gav köp i steg bättre resultat i {_p(vann, 0)} av fallen. "
+               f"Allt direkt gav i snitt {_p(direkt, 1, True)}, i steg {_p(steg, 1, True)}.")
+
+    varfor = []
+    if direkt > 0.03:
+        varfor.append(f"**Marknaden steg oftare än den föll.** Att köpa allt direkt gav i snitt {_p(direkt, 0, True)} på "
+                      f"{horisont} månader. Pengar som väntar på ett stöd missar den uppgången.")
+    if oinv >= 0.10:
+        varfor.append(f"**Stöden nåddes ofta inte.** Steg 2 köptes i {_p(f2, 0)} av fallen"
+                      + (f" och steg 3 i {_p(f3, 0)}" if f3 is not None else "")
+                      + f". I snitt låg **{_p(oinv, 0)} av pengarna kvar oinvesterade** under hela perioden.")
+    if snitt > -0.04:
+        varfor.append(f"**Vinsten när stöden nåddes var liten.** Snittkursen blev bara {_p(abs(snitt), 1)} lägre än "
+                      "startkursen – för lite för att väga upp pengarna som stod utanför marknaden.")
+    else:
+        varfor.append(f"**Stöden gav en klart bättre snittkurs:** {_p(abs(snitt), 1)} lägre än startkursen.")
+    if diff > 0:
+        varfor.append("**Stegen skyddade i nedgångar.** När kursen föll köptes resten billigare, vilket lyfte resultatet.")
+
+    inte = [
+        "**Ränta på väntande pengar.** I testet gav oinvesterade pengar 0 %. På ett sparkonto hade de gett lite ränta.",
+        "**Trygghet och ånger.** Testet mäter bara avkastning. Att köpa i steg kan ge mindre ånger vid stora fall – det har ett värde.",
+        "**Var köpet startar.** Din checklista gör att du redan köper nära ett stöd. Testet startar på vilken dag som helst.",
+    ]
+    if diff < 0:
+        gora = ["**Köp resten efter en tid:** når kursen inte stödet inom 2–3 månader köper du resten ändå. Då står inga pengar "
+                "utanför marknaden.",
+                f"**Större första köp:** t.ex. 60/20/20 i stället för {'/'.join(str(round(v * 100)) for v in vikter)}.",
+                "**Steg bara i nedåtgående trend:** ligger kursen över sitt 200-dagars medelvärde köper du allt direkt."]
+    else:
+        gora = ["**Behåll regeln** och följ upp resultatet i journalen.",
+                "**Testa en kortare köpperiod** för att minska tiden pengarna står utanför marknaden."]
+    return {"dom": dom, "farg": farg, "rubrik": rubrik, "ingress": ingress, "varfor": varfor,
+            "palitlighet": _palitlighet(res, sam, provade, "steg"), "inte": inte, "gora": gora}
+
+
+def sakra(res, sam, horisont, troskel, andel, provade):
+    h = sam.loc["Hela perioden"]
+    vann, diff = h["Andel där regeln vann"], h["Medelskillnad"]
+    behall, sak = h["behall"], h["sakra"]
+    dd_b, dd_s = float(res["maxdd_behall"].mean()), float(res["maxdd_sakra"].mean())
+    dd_vinst = dd_s - dd_b  # positivt = mindre nedgång med regeln
+    salj = float(res["antal_salj"].mean())
+    ingen = float((res["antal_salj"] == 0).mean())
+
+    if diff > 0.005 and vann > 0.55:
+        dom, farg = "Regeln fungerade", "gron"
+        rubrik = f"Att säkra vinst gav i snitt {_pe(diff)} bättre resultat än att behålla allt."
+    elif diff < -0.005 and dd_vinst > 0.02:
+        dom, farg = "En avvägning", "gul"
+        rubrik = (f"Att säkra vinst gav {_pe(diff)} lägre avkastning, men nedgångarna blev i snitt "
+                  f"{_pe(dd_vinst, sign=False)} mindre.")
+    elif diff < -0.005:
+        dom, farg = "Regeln fungerade inte", "rod"
+        rubrik = f"Att säkra vinst gav i snitt {_pe(diff)} sämre resultat utan att minska nedgångarna nämnvärt."
+    else:
+        dom, farg = "Ingen tydlig skillnad", "gul"
+        rubrik = "Att säkra vinst och att behålla allt gav ungefär samma resultat."
+    ingress = (f"Efter {horisont} månader var regeln bättre i {_p(vann, 0)} av fallen. Behålla allt gav i snitt "
+               f"{_p(behall, 1, True)}, säkra {_p(sak, 1, True)}. Största nedgång: {_p(dd_b, 0)} mot {_p(dd_s, 0)}.")
+
+    varfor = []
+    if diff < 0:
+        varfor.append(f"**Aktier som stigit {_p(troskel, 0)} fortsatte ofta att stiga.** Det sålda gick miste om den "
+                      "fortsatta uppgången. Det stämmer med forskningen om momentum: vinnare tenderar att fortsätta vinna "
+                      "på kort sikt (Jegadeesh & Titman 1993).")
+    else:
+        varfor.append("**Uppgångarna följdes ofta av nedgångar.** Att sälja en del på toppen låste in vinster som annars försvann.")
+    varfor.append(f"**Regeln slog till i snitt {str(round(salj, 1)).replace('.', ',')} gånger** per startdatum. "
+                  f"I {_p(ingen, 0)} av fallen nåddes aldrig +{_p(troskel, 0)}, och då blev det ingen skillnad alls.")
+    if dd_vinst > 0.01:
+        varfor.append(f"**Resan blev lugnare.** Med pengar på kontot blev den största nedgången i snitt "
+                      f"{_pe(dd_vinst, sign=False)} mindre.")
+
+    inte = [
+        "**Ränta på sålda pengar.** I testet gav de 0 %. Återinvesterade i nästa köp hade de kunnat ge mer.",
+        "**Skatt.** På ett vanligt depåkonto beskattas varje vinst vid försäljning. På ISK påverkas inte skatten av försäljningar.",
+        "**Känslan.** Att ha säkrat en del gör det lättare att sitta kvar med resten när kursen svänger.",
+    ]
+    if diff < 0:
+        gora = [f"**Sälj en mindre andel:** t.ex. 10–15 % i stället för {_p(andel, 0)}.",
+                f"**Höj tröskeln:** t.ex. +50 % i stället för +{_p(troskel, 0)}.",
+                "**Använd en följande stop-loss i stället:** sälj bara när kursen faller en viss procent från toppen."]
+    else:
+        gora = ["**Behåll regeln** och följ upp i journalen.",
+                "**Testa en lägre tröskel** för att se om det blir ännu bättre – men akta dig för för många försök."]
+    return {"dom": dom, "farg": farg, "rubrik": rubrik, "ingress": ingress, "varfor": varfor,
+            "palitlighet": _palitlighet(res, sam, provade, "sakra"), "inte": inte, "gora": gora}

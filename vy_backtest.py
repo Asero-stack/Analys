@@ -4,7 +4,10 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import html
+
 import backtest as B
+import bt_analys as A
 import data
 import sokruta
 
@@ -112,6 +115,50 @@ def _exempel_gav(kurser, res):
                f"Snittkursen blev {_pct(r['snittkurs_mot_start'], 1, True)} jämfört med startkursen.")
 
 
+FARGER = {"gron": (GRON, "#E6F4F1"), "rod": (ROD, "#FDEEE6"), "gul": ("#A16207", "#FDF6E3")}
+IKON = {"bra": "✅", "varning": "⚠️", "neutral": "➖"}
+
+
+def _slutsats(a):
+    f, bg = FARGER[a["farg"]]
+    st.markdown(
+        f"<div style='border:1px solid {f};background:{bg};border-radius:16px;padding:22px 24px;margin:6px 0 18px'>"
+        f"<div style='display:inline-block;background:{f};color:#FFFFFF;font-weight:700;font-size:13px;letter-spacing:.05em;"
+        f"padding:4px 12px;border-radius:999px'>SLUTSATS · {html.escape(a['dom'].upper())}</div>"
+        f"<div style='font-size:25px;font-weight:800;color:#0E1726;margin:12px 0 8px;line-height:1.25'>{html.escape(a['rubrik'])}</div>"
+        f"<div style='font-size:16px;line-height:1.5;color:#303B4F'>{html.escape(a['ingress'])}</div></div>",
+        unsafe_allow_html=True)
+
+
+def _staplar(df, titel):
+    df = df.copy()
+    df["etikett"] = df["varde"].map(lambda x: _pct(x, 1, True))
+    bas = alt.Chart(df).encode(x=alt.X("strategi:N", title=None, sort=None, axis=alt.Axis(labelAngle=0, labelFontSize=13)),
+                               y=alt.Y("varde:Q", title=None, axis=alt.Axis(format="%")))
+    ch = bas.mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6, size=70).encode(
+        color=alt.Color("strategi:N", scale=alt.Scale(range=[GRA, BLA]), legend=None)) + \
+        bas.mark_text(dy=-10, fontSize=15, fontWeight="bold").encode(text="etikett:N")
+    st.markdown(f"**{titel}**")
+    st.altair_chart(ch.properties(height=230), width="stretch")
+
+
+def _analys(a):
+    st.markdown("### Analys")
+    st.markdown("#### Varför blev det så?")
+    for t in a["varfor"]:
+        st.markdown(f"- {t}")
+    st.markdown("#### Hur pålitligt är resultatet?")
+    for ton, t in a["palitlighet"]:
+        st.markdown(f"{IKON[ton]} {t}")
+    st.markdown("#### Det här visar testet inte")
+    for t in a["inte"]:
+        st.markdown(f"- {t}")
+    st.markdown("#### Vad du kan göra")
+    for i, t in enumerate(a["gora"], 1):
+        st.markdown(f"{i}. {t}")
+    st.caption("Analysen skrivs automatiskt utifrån siffrorna med fasta tumregler – läs den som ett stöd, inte som ett facit.")
+
+
 def visa():
     st.title("Backtest av regelboken")
     st.caption("Testar dina egna regler på historiska kurser. Varje test körs från ett nytt startdatum varje månad, "
@@ -181,63 +228,69 @@ def visa():
             st.error("Inga startdatum att testa. Välj ett tidigare startår eller en kortare horisont.")
             return
         sam = B.sammanfatta(res, "direkt", "steg")
-        vann = sam.loc["Hela perioden", "Andel där regeln vann"]
-        diff = sam.loc["Hela perioden", "Medelskillnad"]
-        st.subheader("Resultat")
-        st.markdown(f"Att köpa i steg gav bättre resultat än att köpa allt direkt i **{_pct(vann, 0)}** av "
-                    f"{len(res)} startdatum. I snitt blev det **{_pct(diff, 1, True)}** "
-                    f"{'bättre' if diff > 0 else 'sämre'} efter {horisont} månader.")
-        m = st.columns(4)
-        m[0].metric("Steg 2 köptes", _pct(res["fylld_2"].mean(), 0))
-        if res["fylld_3"].notna().any():
-            m[1].metric("Steg 3 köptes", _pct(res["fylld_3"].mean(), 0))
-        m[2].metric("Snittkurs mot startkurs", _pct(res["snittkurs_mot_start"].mean(), 1, True))
-        m[3].metric("Pengar som aldrig investerades", _pct(res["oinvesterat"].mean(), 0),
-                    help="Andel av kapitalet som låg kvar på kontot när köporderna aldrig nåddes.")
-        _sammanfattning(sam, "allt direkt", "i steg", "direkt", "steg")
-        _fordelning(res, "Steg minus allt direkt")
-        st.markdown("**Per aktie/index**")
-        per = res.groupby("ticker").agg(n=("skillnad", "size"), vann=("skillnad", lambda s: (s > 0).mean()),
-                                        diff=("skillnad", "mean"), f2=("fylld_2", "mean")).reset_index()
-        per["ticker"] = per["ticker"].map(_namn)
-        per = per.rename(columns={"ticker": "Aktie/index", "n": "Startdatum", "vann": "Steg bättre",
-                                  "diff": "Snittskillnad", "f2": "Steg 2 köptes"})
-        for kol in ("Steg bättre", "Steg 2 köptes"):
-            per[kol] = per[kol].map(lambda x: _pct(x, 0))
-        per["Snittskillnad"] = per["Snittskillnad"].map(lambda x: _pct(x, 1, True))
-        st.dataframe(per, hide_index=True, width="stretch")
-        _exempel_gav(kurser, res)
-        st.caption("Så räknas det: del 1 köps till stängningskursen på startdagen. Del 2 och 3 läggs som köporder på de "
-                   "två närmaste stödnivåerna under kursen – bottnar som var bekräftade senast på startdagen (lägsta kurs "
-                   "inom ±10 handelsdagar under det senaste året). Saknas stöd används 5 % och 10 % under startkursen. "
-                   "Köporder som inte nås ligger kvar som kontanter utan ränta.")
+        an = A.gav(res, sam, horisont, vikter, provade)
+        h = sam.loc["Hela perioden"]
+        _slutsats(an)
+        k = st.columns([1.2, 1])
+        with k[0]:
+            _staplar(pd.DataFrame({"grupp": ["Snittavkastning"] * 2, "strategi": ["Allt direkt", "I steg"],
+                                   "varde": [h["direkt"], h["steg"]]}), f"Snittavkastning efter {horisont} månader")
+        with k[1]:
+            m = st.columns(2)
+            m[0].metric("Steg bättre", _pct(h["Andel där regeln vann"], 0), help="Andel startdatum där köp i steg gav bäst resultat.")
+            m[1].metric("Pengar aldrig investerade", _pct(res["oinvesterat"].mean(), 0),
+                        help="Andel av kapitalet som låg kvar på kontot när köporderna aldrig nåddes.")
+            m = st.columns(2)
+            m[0].metric("Steg 2 köptes", _pct(res["fylld_2"].mean(), 0))
+            m[1].metric("Snittkurs mot start", _pct(res["snittkurs_mot_start"].mean(), 1, True),
+                        help="Hur mycket lägre (minus) snittkursen blev jämfört med kursen på startdagen.")
+        _analys(an)
+        with st.expander("Detaljer: tabeller, fördelning och exempel"):
+            _sammanfattning(sam, "allt direkt", "i steg", "direkt", "steg")
+            _fordelning(res, "Steg minus allt direkt")
+            st.markdown("**Per aktie/index**")
+            per = res.groupby("ticker").agg(n=("skillnad", "size"), vann=("skillnad", lambda x: (x > 0).mean()),
+                                            diff=("skillnad", "mean"), f2=("fylld_2", "mean")).reset_index()
+            per["ticker"] = per["ticker"].map(_namn)
+            per = per.rename(columns={"ticker": "Aktie/index", "n": "Startdatum", "vann": "Steg bättre",
+                                      "diff": "Snittskillnad", "f2": "Steg 2 köptes"})
+            for kol in ("Steg bättre", "Steg 2 köptes"):
+                per[kol] = per[kol].map(lambda x: _pct(x, 0))
+            per["Snittskillnad"] = per["Snittskillnad"].map(lambda x: _pct(x, 1, True))
+            st.dataframe(per, hide_index=True, width="stretch")
+            _exempel_gav(kurser, res)
+            st.caption("Så räknas det: del 1 köps till stängningskursen på startdagen. Del 2 och 3 läggs som köporder på de "
+                       "två närmaste stödnivåerna under kursen – bottnar som var bekräftade senast på startdagen (lägsta kurs "
+                       "inom ±10 handelsdagar under det senaste året). Saknas stöd används 5 % och 10 % under startkursen. "
+                       "Köporder som inte nås ligger kvar som kontanter utan ränta.")
     else:
         res = B.dela_perioder(B.kor_sakra(kurser, start_ar, troskel, andel, horisont, courtage))
         if res.empty:
             st.error("Inga startdatum att testa. Välj ett tidigare startår eller en kortare horisont.")
             return
         sam = B.sammanfatta(res, "behall", "sakra")
-        vann = sam.loc["Hela perioden", "Andel där regeln vann"]
-        diff = sam.loc["Hela perioden", "Medelskillnad"]
-        st.subheader("Resultat")
-        st.markdown(f"Att sälja {_pct(andel, 0)} vid varje +{_pct(troskel, 0)} gav bättre slutresultat än att behålla "
-                    f"allt i **{_pct(vann, 0)}** av {len(res)} startdatum. I snitt blev det **{_pct(diff, 1, True)}** "
-                    f"{'bättre' if diff > 0 else 'sämre'} efter {horisont} månader.")
+        an = A.sakra(res, sam, horisont, troskel, andel, provade)
+        h = sam.loc["Hela perioden"]
+        _slutsats(an)
+        k = st.columns(2)
+        with k[0]:
+            _staplar(pd.DataFrame({"grupp": ["Avkastning"] * 2, "strategi": ["Behålla allt", "Säkra vinst"],
+                                   "varde": [h["behall"], h["sakra"]]}), f"Snittavkastning efter {horisont} månader")
+        with k[1]:
+            _staplar(pd.DataFrame({"grupp": ["Nedgång"] * 2, "strategi": ["Behålla allt", "Säkra vinst"],
+                                   "varde": [res["maxdd_behall"].mean(), res["maxdd_sakra"].mean()]}),
+                     "Största nedgång i snitt")
         m = st.columns(3)
-        m[0].metric("Största nedgång, behålla", _pct(res["maxdd_behall"].mean(), 0))
-        m[1].metric("Största nedgång, säkra", _pct(res["maxdd_sakra"].mean(), 0))
-        m[2].metric("Försäljningar per startdatum", f"{res['antal_salj'].mean():.1f}".replace(".", ","))
-        st.caption("Regeln kan ge lägre avkastning men mindre nedgångar – det är ett val mellan avkastning och trygghet, "
-                   "inte nödvändigtvis rätt eller fel.")
-        _sammanfattning(sam, "behålla", "säkra", "behall", "sakra")
-        _fordelning(res, "Säkra minus behålla")
-        st.caption("Så räknas det: köp på startdagen. Varje gång högsta kursen når +X % över förra försäljningsnivån "
-                   "säljs en andel av det som finns kvar; pengarna ligger sedan kvar som kontanter utan ränta.")
+        m[0].metric("Säkra bättre", _pct(h["Andel där regeln vann"], 0))
+        m[1].metric("Försäljningar per startdatum", f"{res['antal_salj'].mean():.1f}".replace(".", ","))
+        m[2].metric("Aldrig +" + _pct(troskel, 0), _pct((res["antal_salj"] == 0).mean(), 0),
+                    help="Andel startdatum där kursen aldrig steg tillräckligt för att regeln skulle slå till.")
+        _analys(an)
+        with st.expander("Detaljer: tabeller och fördelning"):
+            _sammanfattning(sam, "behålla", "säkra", "behall", "sakra")
+            _fordelning(res, "Säkra minus behålla")
+            st.caption("Så räknas det: köp på startdagen. Varje gång högsta kursen når +X % över förra försäljningsnivån "
+                       "säljs en andel av det som finns kvar; pengarna ligger sedan kvar som kontanter utan ränta.")
 
-    st.markdown("---")
-    farg = "red" if provade > 10 else "orange" if provade > 3 else "green"
-    st.markdown(f"**Kan resultatet vara slump?** Du har provat :{farg}[{provade} olika inställningar] i den här sessionen. "
-                "Ju fler varianter man provar, desto troligare är det att den bästa bara hade tur (Harvey, Liu & Zhu 2016; "
-                "Bailey m.fl. 2014). Lita mest på resultat som håller i testperioden och på de flesta aktierna.")
     st.caption("Historisk avkastning är ingen garanti för framtida avkastning. Utbildning och analysverktyg, inte "
                "finansiell rådgivning.")
