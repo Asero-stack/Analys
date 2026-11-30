@@ -100,6 +100,17 @@ def hamta_innehav(ticker: str, _forsok: int = 0) -> dict:
     }
 
 
+def kurs_historik(ticker: str) -> pd.DataFrame:
+    """Dagliga kurser (Open, High, Low, Close) så långt bakåt som Yahoo har, utan tidszon."""
+    hist = _df(lambda: yf.Ticker(ticker).history(period="max", auto_adjust=True))
+    if hist.empty:
+        return hist
+    hist = hist[["Open", "High", "Low", "Close"]].dropna()
+    idx = pd.DatetimeIndex(hist.index)
+    hist.index = (idx.tz_localize(None) if idx.tz is not None else idx).normalize()
+    return hist[~hist.index.duplicated(keep="last")]
+
+
 def valutakurs(fran: str, till: str) -> pd.Series:
     """Daglig växelkurs senaste året, t.ex. USD → SEK. Tom serie om det inte går."""
     if not fran or not till or fran == till:
