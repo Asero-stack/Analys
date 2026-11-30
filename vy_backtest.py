@@ -23,9 +23,25 @@ def _pct(x, dec=1, sign=False):
     return "+" + s if sign and x > 0 else s
 
 
+def _historik_direkt(ticker):
+    """Reserv om data.py är en äldre version utan kurs_historik."""
+    import yfinance as yf
+    try:
+        hist = yf.Ticker(ticker).history(period="max", auto_adjust=True)
+    except Exception:
+        return pd.DataFrame()
+    if hist is None or hist.empty:
+        return pd.DataFrame()
+    hist = hist[["Open", "High", "Low", "Close"]].dropna()
+    idx = pd.DatetimeIndex(hist.index)
+    hist.index = (idx.tz_localize(None) if idx.tz is not None else idx).normalize()
+    return hist[~hist.index.duplicated(keep="last")]
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def _kurser(ticker):
-    return data.kurs_historik(ticker)
+    hamta = getattr(data, "kurs_historik", None) or _historik_direkt
+    return hamta(ticker)
 
 
 def _namn(t):
