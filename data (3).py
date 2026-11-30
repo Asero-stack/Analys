@@ -1,0 +1,138 @@
+"""Hämtar färsk data från Yahoo Finance via yfinance.
+
+Allt hämtas på nytt varje gång (appen cachar i högst 15 minuter).
+Varje del hämtas för sig, så att ett fel i en del inte stoppar resten.
+"""
+import datetime as dt
+
+import pandas as pd
+import yfinance as yf
+
+
+def _safe(fn, default=None):
+    try:
+        val = fn()
+        return default if val is None else val
+    except Exception:
+        return default
+
+
+def _df(fn):
+    val = _safe(fn, pd.DataFrame())
+    return val if isinstance(val, pd.DataFrame) else pd.DataFrame()
+
+
+def sok(fras: str, antal: int = 8):
+    """Söker bolag på namn eller ticker. Returnerar lista med (ticker, namn, börs)."""
+    if not fras or not fras.strip():
+        return []
+    quotes = _safe(lambda: yf.Search(fras.strip(), max_results=antal).quotes, [])
+    ut = []
+    for q in quotes:
+        if q.get("quoteType") not in (None, "EQUITY"):
+            continue
+        namn = q.get("longname") or q.get("shortname") or q.get("symbol")
+        ut.append((q.get("symbol"), namn, q.get("exchDisp") or q.get("exchange") or ""))
+    return ut
+
+
+def _sok_traff(fras: str, exakt: bool = False):
+    """Första träffen i Yahoos sökning (aktie, ETF eller fond). Med exakt=True bara samma ticker."""
+    quotes = _safe(lambda: yf.Search(fras.strip(), max_results=6).quotes, []) or []
+    for q in quotes:
+        if q.get("quoteType") not in ("EQUITY", "ETF", "MUTUALFUND"):
+            continue
+        if exakt and (q.get("symbol") or "").upper() != fras.strip().upper():
+            continue
+        return q
+    return None
+
+
+def _fyll_info_fran_sok(info: dict, ticker: str) -> dict:
+    """Yahoo nekar ibland bolagsinformation (HTTP 401/429). Då hämtas namn och sektor via sökningen."""
+    if info.get("longName") or info.get("shortName"):
+        return info
+    q = _sok_traff(ticker, exakt=True)
+    if not q:
+        return info
+    info = dict(info)
+    info.setdefault("longName", q.get("longname") or q.get("shortname"))
+    info.setdefault("shortName", q.get("shortname") or q.get("longname"))
+    info.setdefault("sector", q.get("sectorDisp") or q.get("sector"))
+    info.setdefault("industry", q.get("industryDisp") or q.get("industry"))
+    info.setdefault("exchange", q.get("exchDisp") or q.get("exchange"))
+    info.setdefault("quoteType", q.get("quoteType"))
+    return info
+
+
+def hamta_innehav(ticker: str, _forsok: int = 0) -> dict:
+    """Det portföljen behöver för ett innehav: kurs, sektor, land, kurshistorik och utdelningar.
+    Skriver man ett bolagsnamn (t.ex. NVIDIA) i stället för ticker letas rätt ticker upp."""
+    t = yf.Ticker(ticker)
+    info = _safe(lambda: t.info, {}) or {}
+    fi = _safe(lambda: t.fast_info, None)
+    hist = _df(lambda: t.history(period="1y", auto_adjust=False))
+    pris = (_safe(lambda: float(fi.last_price)) if fi is not None else None) or info.get("currentPrice") \
+        or info.get("regularMarketPrice") or (float(hist["Close"].iloc[-1]) if not hist.empty else None)
+
+    if not pris and _forsok == 0:
+        q = _sok_traff(ticker)
+        if q and q.get("symbol") and q["symbol"].upper() != ticker.upper():
+            d = hamta_innehav(q["symbol"], _forsok=1)
+            d["ticker"] = ticker.upper()
+            d["upplost"] = q["symbol"]
+            return d
+
+    info = _fyll_info_fran_sok(info, ticker)
+    namn = info.get("shortName") or info.get("longName") or ticker.upper()
+    return {
+        "ticker": ticker.upper(), "pris": pris, "upplost": ticker.upper(),
+        "valuta": info.get("currency") or (_safe(lambda: fi.currency) if fi is not None else None),
+        "namn": namn,
+        "sektor": info.get("sector") or ("Fond/ETF" if info.get("quoteType") in ("ETF", "MUTUALFUND") else "Okänd"),
+        "bransch": info.get("industry") or "",
+        "land": info.get("country") or "Okänt",
+        "beta": info.get("beta"),
+        "typ": info.get("quoteType"),
+        "kurs": hist["Close"] if not hist.empty else pd.Series(dtype=float),
+        "utdelningar": _safe(lambda: t.dividends, pd.Series(dtype=float)),
+        "utdelning_info": info.get("dividendRate"),
+    }
+
+
+def valutakurs(fran: str, till: str) -> pd.Series:
+    """Daglig växelkurs senaste året, t.ex. USD → SEK. Tom serie om det inte går."""
+    if not fran or not till or fran == till:
+        return pd.Series(dtype=float)
+    hist = _df(lambda: yf.Ticker(f"{fran}{till}=X").history(period="1y"))
+    return hist["Close"] if not hist.empty else pd.Series(dtype=float)
+
+
+def hamta(ticker: str) -> dict:
+    """Hämtar allt som analysen behöver för en aktie."""
+    t = yf.Ticker(ticker)
+    d = {"ticker": ticker.upper(), "hamtad": dt.datetime.now()}
+
+    d["info"] = _fyll_info_fran_sok(_safe(lambda: t.info, {}) or {}, ticker)
+    fi = _safe(lambda: t.fast_info, None)
+    d["senaste_kurs"] = _safe(lambda: float(fi.last_price)) if fi is not None else None
+    d["antal_aktier_fast"] = _safe(lambda: float(fi.shares)) if fi is not None else None
+
+    # Årsrapporter och kvartalsrapporter
+    d["ia"] = _df(lambda: t.income_stmt)
+    d["ba"] = _df(lambda: t.balance_sheet)
+    d["ca"] = _df(lambda: t.cashflow)
+    d["iq"] = _df(lambda: t.quarterly_income_stmt)
+    d["bq"] = _df(lambda: t.quarterly_balance_sheet)
+    d["cq"] = _df(lambda: t.quarterly_cashflow)
+
+    # Kurser, utdelningar, förväntningar, insiders
+    d["hist"] = _df(lambda: t.history(period="10y", auto_adjust=False))
+    d["utdelningar"] = _safe(lambda: t.dividends, pd.Series(dtype=float))
+    d["insiders"] = _df(lambda: t.insider_transactions)
+    # 40 rapporter ≈ 10 år, för historiskt P/E i vyn "Billig eller dyr?"
+    d["rapportdatum"] = _df(lambda: t.get_earnings_dates(limit=40))
+    d["eps_trend"] = _df(lambda: t.eps_trend)
+    d["eps_prognos"] = _df(lambda: t.earnings_estimate)
+    d["oms_prognos"] = _df(lambda: t.revenue_estimate)
+    return d
