@@ -69,7 +69,7 @@ def visa():
     n = st.session_state.get("pf_sok_n", 0)
     rad = st.columns([3, 1, 1.3, 1], vertical_alignment="bottom")
     with rad[0]:
-        vald = sokruta.valj_aktie(f"pf_sok_{n}", "Bolag")
+        vald = sokruta.valj_aktie(f"pf_sok_{n}", "Ticker eller bolagsnamn")
     ny_antal = rad[1].number_input("Antal aktier", min_value=0.0, step=1.0, format="%g", key=f"pf_antal_{n}")
     ny_gav = rad[2].number_input("Anskaffningskurs (valfri)", min_value=0.0, format="%.2f", key=f"pf_gav_{n}")
     lagg_till = rad[3].button("Lägg till", type="primary", width="stretch", disabled=not (vald and ny_antal > 0))
@@ -77,17 +77,31 @@ def visa():
         st.caption(f"Valt: {sokruta.flagga(vald)} **{vald}**" + ("" if ny_antal > 0 else " – fyll i antal aktier"))
 
     st.markdown("**Innehav**")
-    st.caption("Ändra antal direkt i tabellen. Ta bort en rad genom att markera den till vänster och trycka på "
-               "papperskorgen. Anskaffningskurs anges per aktie i aktiens egen valuta.")
+    st.caption("Nya bolag läggs till via sökrutan ovan – där får du förslag medan du skriver. I tabellen kan du ändra antal "
+               "och anskaffningskurs (per aktie, i aktiens egen valuta) eller kryssa i Ta bort.")
     if "pf_start" not in st.session_state:
         st.session_state["pf_start"] = _start_tabell()
-    tab = st.data_editor(
-        st.session_state["pf_start"], num_rows="dynamic", width="stretch", key="innehav_editor",
+    bas_tab = st.session_state["pf_start"].copy()
+    if bas_tab.empty:
+        st.caption("Inga innehav än – sök upp ett bolag ovan.")
+    bas_tab.insert(0, "Bolag", bas_tab["Ticker"].map(lambda t: f"{sokruta.flagga(str(t))} {t}" if pd.notna(t) else ""))
+    bas_tab["Ta bort"] = False
+    redigerad = st.data_editor(
+        bas_tab, num_rows="fixed", width="stretch", key="innehav_editor", hide_index=True,
+        column_order=["Bolag", "Antal", "Anskaffningskurs", "Ta bort"],
+        disabled=["Bolag"],
         column_config={
-            "Ticker": st.column_config.TextColumn("Ticker", required=True),
+            "Bolag": st.column_config.TextColumn("Bolag", help="Lägg till nya bolag via sökrutan ovan."),
             "Antal": st.column_config.NumberColumn("Antal aktier", min_value=0.0, step=1.0, format="%g", required=True),
             "Anskaffningskurs": st.column_config.NumberColumn("Anskaffningskurs (valfri)", min_value=0.0, format="%.2f"),
+            "Ta bort": st.column_config.CheckboxColumn("Ta bort", help="Kryssa i för att ta bort raden."),
         })
+    if redigerad["Ta bort"].any():
+        st.session_state["pf_start"] = redigerad[~redigerad["Ta bort"]][["Ticker", "Antal", "Anskaffningskurs"]] \
+            .reset_index(drop=True)
+        st.session_state.pop("innehav_editor", None)
+        st.rerun()
+    tab = redigerad[["Ticker", "Antal", "Anskaffningskurs"]]
 
     if lagg_till and vald and ny_antal > 0:
         ny_rad = pd.DataFrame([{"Ticker": vald, "Antal": float(ny_antal), "Anskaffningskurs": float(ny_gav) if ny_gav else None}])

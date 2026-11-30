@@ -94,7 +94,7 @@ with st.sidebar:
     if not st.session_state.get("vald_ticker"):
         fran_hemsidan = st.query_params.get("ticker", "").strip()
         if fran_hemsidan:
-            traffar = sok(fran_hemsidan)
+            traffar = sokruta._sorterad(sok(fran_hemsidan))
             exakt = [t for t in traffar if t[0] and t[0].upper() == fran_hemsidan.upper()]
             st.session_state["vald_ticker"] = (exakt or traffar or [(fran_hemsidan.upper(),)])[0][0]
     ticker = st.session_state.get("vald_ticker") or "AAPL"

@@ -31,6 +31,27 @@ def landkod(ticker: str) -> str | None:
     return ANDELSE.get(ticker.rsplit(".", 1)[1].upper())
 
 
+VALUTA = {"SE": "SEK", "FI": "EUR", "DK": "DKK", "NO": "NOK", "IS": "ISK", "GB": "GBP", "DE": "EUR", "FR": "EUR",
+          "NL": "EUR", "BE": "EUR", "PT": "EUR", "IT": "EUR", "ES": "EUR", "CH": "CHF", "AT": "EUR", "IE": "EUR",
+          "PL": "PLN", "CA": "CAD", "US": "USD", "AU": "AUD", "HK": "HKD", "JP": "JPY", "CN": "CNY", "IN": "INR"}
+# Andrahandsnoteringar: amerikanska OTC-listor (ofta ADR) och tyska regionala börser
+OTC = {"PNK", "OQB", "OQX", "OBB", "OTC", "PINK", "OEM", "OGM"}
+TYSK_REGIONAL = {"F", "BE", "DU", "HM", "MU", "SG", "HA", "TI"}
+
+
+def andrahand(ticker: str, exchange: str = "") -> str | None:
+    """Returnerar en förklaring om noteringen inte är bolagets huvudnotering."""
+    if (exchange or "").upper() in OTC:
+        return "OTC/ADR i USA – inte huvudnoteringen"
+    if "." in (ticker or "") and ticker.rsplit(".", 1)[1].upper() in TYSK_REGIONAL:
+        return "tysk andrahandsnotering"
+    return None
+
+
+def valuta(ticker: str) -> str:
+    return VALUTA.get(landkod(ticker) or "", "")
+
+
 def flagga(ticker: str) -> str:
     kod = landkod(ticker)
     if not kod:
@@ -43,14 +64,25 @@ def _sok(term: str):
     return data.sok(term, antal=10)
 
 
-def _etikett(t, namn, bors):
-    return f"{flagga(t)}  {namn}  ·  {t}  ·  {bors}"
+def _etikett(t, namn, bors, exchange=""):
+    delar = [f"{flagga(t)}  {namn}", t, bors]
+    if valuta(t):
+        delar.append(valuta(t))
+    extra = andrahand(t, exchange)
+    if extra:
+        delar.append(f"⚠ {extra}")
+    return "  ·  ".join(delar)
+
+
+def _sorterad(traffar):
+    """Huvudnoteringar först, andrahandsnoteringar (OTC, tyska regionala) sist."""
+    return sorted(traffar, key=lambda x: 1 if andrahand(x[0], x[3] if len(x) > 3 else "") else 0)
 
 
 def _forslag(term: str):
     if not term or len(term.strip()) < 2:
         return []
-    return [(_etikett(t, n, b), t) for t, n, b in _sok(term.strip()) if t]
+    return [(_etikett(*x), x[0]) for x in _sorterad(_sok(term.strip())) if x[0]]
 
 
 def valj_aktie(key: str, label: str, placeholder: str = "Börja skriva, t.ex. Volvo, Nvidia eller AAPL …"):
@@ -58,7 +90,7 @@ def valj_aktie(key: str, label: str, placeholder: str = "Börja skriva, t.ex. Vo
     if st_searchbox is not None:
         return st_searchbox(_forslag, placeholder=placeholder, label=label, key=key)
     fras = st.text_input(label, placeholder=placeholder, key=f"{key}_text")
-    traffar = _sok(fras.strip()) if fras and len(fras.strip()) >= 2 else []
+    traffar = _sorterad(_sok(fras.strip())) if fras and len(fras.strip()) >= 2 else []
     if not traffar:
         if fras:
             st.caption("Inga träffar.")

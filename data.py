@@ -32,7 +32,7 @@ def sok(fras: str, antal: int = 8):
         if q.get("quoteType") not in (None, "EQUITY", "ETF"):
             continue
         namn = q.get("longname") or q.get("shortname") or q.get("symbol")
-        ut.append((q.get("symbol"), namn, q.get("exchDisp") or q.get("exchange") or ""))
+        ut.append((q.get("symbol"), namn, q.get("exchDisp") or q.get("exchange") or "", q.get("exchange") or ""))
     return ut
 
 
