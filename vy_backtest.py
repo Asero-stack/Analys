@@ -359,7 +359,20 @@ def _visa_hogsta():
     provade = _forsok_raknare(nyckel)
     hand, normal = B.kor_hogsta(kurser, index_df, start_ar, n, tyst)
     if hand.empty:
-        st.warning("Inga signaler hittades. Prova en kortare tystnadsperiod eller ett tidigare startår.")
+        st.warning("Inga signaler hittades med de här inställningarna.")
+        rader = []
+        for t, df in kurser.items():
+            if df is None or len(df) < 400:
+                continue
+            langst, antal = B.langsta_tystnad(df, n, start_ar)
+            rader.append({"Tillgång": _namn(t), f"Nya {n}-dagars högsta sedan {start_ar}": antal,
+                          "Längsta tystnad (år)": "–" if langst is None else str(round(langst, 1)).replace(".", ",")})
+        if rader:
+            st.markdown(f"**Därför blev det inga signaler:** kravet är att det ska ha gått minst "
+                        f"{str(tyst).replace('.', ',')} år utan ny {n}-dagars högsta. Så här ser det ut:")
+            st.dataframe(pd.DataFrame(rader), hide_index=True, width="stretch")
+            st.markdown("Är *längsta tystnad* kortare än ditt krav har det aldrig hänt under perioden. Sänk kravet till "
+                        "under den siffran, eller välj ett tidigare startår.")
         return
     sam = B.sammanfatta_hogsta(hand, normal)
     an = A.hogsta(sam, hand, n, tyst, provade, index_namn=jamfor if JAMFOR[jamfor] else None,

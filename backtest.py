@@ -277,3 +277,15 @@ def sammanfatta_hogsta(hand: pd.DataFrame, normal: pd.DataFrame):
                       "Slog index": float((mot_index > 0).mean()) if len(mot_index) else np.nan,
                       "Mot index": float(mot_index.mean()) if len(mot_index) else np.nan, "t-värde": t})
     return pd.DataFrame(rader)
+
+
+def langsta_tystnad(df, n=100, start_ar=None):
+    """Längsta period (i år) utan ny n-dagars högsta, samt antal nya högsta, sedan start_ar."""
+    close = df["Close"]
+    ny = (close > close.shift(1).rolling(n).max()).fillna(False)
+    if start_ar:
+        ny = ny[ny.index >= pd.Timestamp(f"{start_ar}-01-01")]
+    dagar = np.where(ny.values)[0]
+    if len(dagar) < 2:
+        return None, int(len(dagar))
+    return float(np.diff(dagar).max() / 252), int(len(dagar))
