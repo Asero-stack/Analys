@@ -22,14 +22,15 @@ def _df(fn):
     return val if isinstance(val, pd.DataFrame) else pd.DataFrame()
 
 
-def sok(fras: str, antal: int = 8):
-    """Söker bolag på namn eller ticker. Returnerar lista med (ticker, namn, börs)."""
+def sok(fras: str, antal: int = 8, typer=("EQUITY", "ETF")):
+    """Söker på namn eller ticker. Returnerar lista med (ticker, namn, börs, börskod).
+    typer: vilka slags tillgångar som tas med, t.ex. FUTURE (råvaror), INDEX, CRYPTOCURRENCY."""
     if not fras or not fras.strip():
         return []
     quotes = _safe(lambda: yf.Search(fras.strip(), max_results=antal).quotes, [])
     ut = []
     for q in quotes:
-        if q.get("quoteType") not in (None, "EQUITY", "ETF"):
+        if q.get("quoteType") is not None and q.get("quoteType") not in typer:
             continue
         namn = q.get("longname") or q.get("shortname") or q.get("symbol")
         ut.append((q.get("symbol"), namn, q.get("exchDisp") or q.get("exchange") or "", q.get("exchange") or ""))

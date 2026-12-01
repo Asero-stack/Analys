@@ -16,7 +16,19 @@ FORVAL = {
     "^OMX": "OMXS30 (index)", "^GSPC": "S&P 500 (index)", "^NDX": "Nasdaq 100 (index)",
     "VOLV-B.ST": "Volvo B", "ATCO-A.ST": "Atlas Copco A", "INVE-B.ST": "Investor B", "ERIC-B.ST": "Ericsson B",
     "HM-B.ST": "H&M B", "AAPL": "Apple", "MSFT": "Microsoft",
+    "GC=F": "Guld (termin)", "SI=F": "Silver (termin)", "CL=F": "Olja WTI (termin)", "BZ=F": "Olja Brent (termin)",
+    "HG=F": "Koppar (termin)", "NG=F": "Naturgas (termin)", "GLD": "Guld-ETF (GLD)",
+    "^GDAXI": "DAX (index)", "^FTSE": "FTSE 100 (index)", "NQ=F": "Nasdaq 100 (termin, NQ)",
+    "BTC-USD": "Bitcoin", "ETH-USD": "Ethereum",
 }
+SNABBVAL = {
+    "OMXS30-bolag": None,  # fylls med B.OMXS30
+    "Råvaror (guld, silver, olja, koppar)": ["GC=F", "SI=F", "CL=F", "HG=F"],
+    "Bara guld": ["GC=F", "GLD"],
+    "Index": ["^OMX", "^GSPC", "^NDX", "^GDAXI", "^FTSE"],
+    "Krypto": ["BTC-USD", "ETH-USD"],
+}
+JAMFOR = {"OMXS30": "^OMX", "S&P 500": "^GSPC", "Nasdaq 100": "^NDX", "Ingen jämförelse med index": None}
 
 
 def _pct(x, dec=1, sign=False):
@@ -48,7 +60,7 @@ def _kurser(ticker):
 
 
 def _namn(t):
-    return f"{sokruta.flagga(t)} {FORVAL.get(t, t)}" if not t.startswith("^") else f"🌐 {FORVAL.get(t, t)}"
+    return f"{sokruta.flagga(t)} {FORVAL.get(t, t)}"
 
 
 def _forsok_raknare(nyckel):
@@ -166,7 +178,7 @@ def visa():
 
     test = st.radio("Vilken regel vill du testa?",
                     ["GAV-principen: köp i steg vid stöd (regel 7)", "Säkra vinst vid +30 % (regel 4)",
-                     "Ny 100-dagars högsta efter 2 års tystnad (OMXS30)"],
+                     "Ny 100-dagars högsta efter lång tystnad (aktier, guld, index …)"],
                     horizontal=True)
     if test.startswith("Ny 100"):
         _visa_hogsta()
@@ -301,18 +313,38 @@ def visa():
 
 
 def _visa_hogsta():
-    st.markdown("Köp en aktie i OMXS30 dagen efter att den slagit **ny högsta kurs på 100 dagar för första gången på "
-                "2 år**. Hur gick det sedan efter 1 vecka, 1 månad, 6 månader och 1 år – jämfört med hur aktien normalt går "
-                "och jämfört med index?")
-    valda = st.session_state.setdefault("hg_valda", list(B.OMXS30))
-    valda = st.multiselect("Aktier (förvalt: dagens OMXS30-bolag)", list(dict.fromkeys(B.OMXS30 + valda)), default=valda,
-                           format_func=_namn)
+    st.markdown("Köp **dagen efter att kursen slagit ny högsta på 100 dagar för första gången på 2 år**. Hur gick det sedan "
+                "efter 1 vecka, 1 månad, 6 månader och 1 år – jämfört med hur tillgången normalt går och jämfört med index? "
+                "Fungerar för aktier, råvaror som guld, index och krypto.")
+    if "hg_valda" not in st.session_state:
+        st.session_state["hg_valda"] = list(B.OMXS30)
+    st.markdown("**Vad vill du testa på?**")
+    knappar = st.columns(len(SNABBVAL))
+    for kol, (namn, lista) in zip(knappar, SNABBVAL.items()):
+        if kol.button(namn, width="stretch"):
+            st.session_state["hg_valda"] = list(B.OMXS30) if lista is None else list(lista)
+            st.session_state.pop("hg_multi", None)
+            st.rerun()
+    valda = st.session_state["hg_valda"]
+    valda = st.multiselect("Valda", list(dict.fromkeys(valda + B.OMXS30 + list(FORVAL))), default=valda,
+                           format_func=_namn, key="hg_multi", label_visibility="collapsed")
     st.session_state["hg_valda"] = valda
-    k = st.columns(3)
+    ny = sokruta.valj_aktie(f"hg_sok_{st.session_state.get('hg_n', 0)}", "Lägg till valfri tillgång",
+                            "Sök aktie, råvara, index eller krypto, t.ex. guld, silver, DAX …", alla_typer=True)
+    if ny and ny not in valda:
+        st.session_state["hg_valda"] = valda + [ny]
+        st.session_state.pop("hg_multi", None)
+        st.session_state["hg_n"] = st.session_state.get("hg_n", 0) + 1
+        st.rerun()
+    st.caption("Råvaror är terminer (=F) som rullas till nästa kontrakt, vilket kan ge små hopp i kursen. "
+               "Guld-ETF:en GLD finns sedan 2004 och följer guldpriset utan sådana hopp.")
+    k = st.columns(4)
     n = k[0].number_input("Ny högsta på (dagar)", 20, 500, 100, 10)
     tyst = k[1].number_input("För första gången på (år)", 0.5, 5.0, 2.0, 0.5)
     start_ar = k[2].number_input("Signaler från år", 1995, 2025, 2003)
-    nyckel = ("hogsta", tuple(valda), n, tyst, start_ar)
+    standard = "OMXS30" if all(t.endswith(".ST") for t in valda) else "S&P 500"
+    jamfor = k[3].selectbox("Jämför med", list(JAMFOR), index=list(JAMFOR).index(standard))
+    nyckel = ("hogsta", tuple(valda), n, tyst, start_ar, jamfor)
     if st.button("Kör backtest", type="primary"):
         st.session_state["bt_kor"] = nyckel
     if st.session_state.get("bt_kor") != nyckel:
@@ -320,14 +352,18 @@ def _visa_hogsta():
         return
     with st.spinner("Hämtar kurshistorik för alla bolag …"):
         kurser = {t: _kurser(t) for t in valda}
-        index_df = _kurser("^OMX")
+        index_df = _kurser(JAMFOR[jamfor]) if JAMFOR[jamfor] else None
+    saknas = [t for t, df in kurser.items() if df is None or len(df) < 400]
+    if saknas:
+        st.warning("För lite kurshistorik för: " + ", ".join(_namn(t) for t in saknas))
     provade = _forsok_raknare(nyckel)
     hand, normal = B.kor_hogsta(kurser, index_df, start_ar, n, tyst)
     if hand.empty:
         st.warning("Inga signaler hittades. Prova en kortare tystnadsperiod eller ett tidigare startår.")
         return
     sam = B.sammanfatta_hogsta(hand, normal)
-    an = A.hogsta(sam, hand, n, tyst, provade)
+    an = A.hogsta(sam, hand, n, tyst, provade, index_namn=jamfor if JAMFOR[jamfor] else None,
+                  bara_omx=all(t in B.OMXS30 for t in valda))
     _slutsats(an)
 
     # Staplar: efter signal mot normalläge, per horisont
@@ -349,7 +385,8 @@ def _visa_hogsta():
     m = st.columns(4)
     m[0].metric("Antal signaler", int(sam["Signaler"].max()))
     m[1].metric(f"Positiva efter {sista['Horisont']}", _pct(sista["Andel positiva"], 0))
-    m[2].metric(f"Slog index efter {sista['Horisont']}", _pct(sista["Slog index"], 0))
+    m[2].metric(f"Slog {jamfor if JAMFOR[jamfor] else 'index'} efter {sista['Horisont']}",
+                _pct(sista["Slog index"], 0) if JAMFOR[jamfor] else "–")
     m[3].metric("Senaste signal", f"{hand['start'].max():%Y-%m-%d}")
     _analys(an)
 

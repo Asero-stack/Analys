@@ -219,7 +219,7 @@ def _fram_avk(df, i, h):
 
 
 def _index_avk(idx, fran, till):
-    if idx is None or idx.empty:
+    if idx is None or len(idx) == 0:
         return np.nan
     a = idx["Open"].asof(fran)
     b = idx["Close"].asof(till)

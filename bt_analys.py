@@ -155,7 +155,7 @@ def sakra(res, sam, horisont, troskel, andel, provade):
             "palitlighet": _palitlighet(res, sam, provade, "sakra"), "inte": inte, "gora": gora}
 
 
-def hogsta(sam, hand, n, tyst_ar, provade):
+def hogsta(sam, hand, n, tyst_ar, provade, index_namn="OMXS30", bara_omx=True):
     """Tolkning av händelsestudien 'ny n-dagars högsta efter lång tystnad'."""
     rad = sam.set_index("Horisont")
     huvud = "1 år" if "1 år" in rad.index else ("6 månader" if "6 månader" in rad.index else rad.index[-1])
@@ -183,8 +183,8 @@ def hogsta(sam, hand, n, tyst_ar, provade):
     if kort is not None:
         varfor.append(f"**På kort sikt (1 månad)** gick aktierna {_p(kort['Snitt'], 1, True)} i snitt, mot "
                       f"{_p(kort['Normalläge'], 1, True)} normalt. Andel positiva: {_p(kort['Andel positiva'], 0)}.")
-    varfor.append(f"**På {huvud.lower()}** gick aktierna {_p(h['Snitt'], 1, True)} i snitt mot {_p(h['Normalläge'], 1, True)} "
-                  f"normalt, och slog index i {_p(h['Slog index'], 0)} av fallen.")
+    varfor.append(f"**På {huvud.lower()}** blev avkastningen {_p(h['Snitt'], 1, True)} i snitt mot {_p(h['Normalläge'], 1, True)} "
+                  "normalt" + (f", och {index_namn} slogs i {_p(h['Slog index'], 0)} av fallen." if index_namn else "."))
     if mot > 0:
         varfor.append("**Det stämmer med forskningen om momentum:** aktier nära sina högsta nivåer har historiskt fortsatt "
                       "att gå bättre än andra (George & Hwang 2004), och trender tenderar att hålla i sig ett tag "
@@ -216,13 +216,16 @@ def hogsta(sam, hand, n, tyst_ar, provade):
         pal.append(("varning", f"Du har provat {provade} olika inställningar. Ju fler försök, desto större risk att det "
                                "bästa resultatet är tur."))
 
-    inte = [
-        "**Överlevnadsbias.** Testet använder dagens OMXS30-bolag. Bolag som åkt ur indexet eller gått dåligt saknas, "
-        "vilket gör resultatet något för optimistiskt.",
-        "**Index utan utdelningar.** Aktiernas avkastning inkluderar utdelningar men OMXS30-indexet (^OMX) gör det inte, så "
-        "jämförelsen mot index blir något för positiv för aktierna. Jämförelsen mot normalläget är rättvisare.",
-        "**Courtage och spread** är inte medräknade. På kort sikt (1 vecka) kan de äta upp hela skillnaden.",
-    ]
+    inte = []
+    if bara_omx:
+        inte.append("**Överlevnadsbias.** Testet använder dagens OMXS30-bolag. Bolag som åkt ur indexet eller gått dåligt "
+                    "saknas, vilket gör resultatet något för optimistiskt.")
+    if index_namn:
+        inte.append(f"**Index utan utdelningar.** Aktiernas avkastning inkluderar utdelningar men {index_namn}-indexet gör det "
+                    "inte, så jämförelsen mot index blir något för positiv för aktier. Jämförelsen mot normalläget är rättvisare.")
+    inte.append("**Courtage och spread** är inte medräknade. På kort sikt (1 vecka) kan de äta upp hela skillnaden.")
+    inte.append("**Råvaror och krypto** saknar utdelning och rör sig av andra skäl än aktier – jämför helst mot normalläget, "
+                "inte mot ett aktieindex.")
     gora = ["**Följ upp signalen \"på papper\"** i journalen i några månader innan du använder den med riktiga pengar.",
             "**Kombinera med regelboken:** en signal ersätter inte checklistan innan köp.",
             "**Testa en kortare tystnadsperiod** (t.ex. 1 år) för fler signaler – men bestäm dig i förväg, inte efter "

@@ -53,15 +53,27 @@ def valuta(ticker: str) -> str:
 
 
 def flagga(ticker: str) -> str:
+    if ticker.endswith("=F"):
+        return "🛢️"
+    if ticker.startswith("^"):
+        return "📈"
+    if ticker.endswith("-USD") or ticker.endswith("-EUR"):
+        return "🪙"
     kod = landkod(ticker)
     if not kod:
         return "🏳️"
     return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in kod)
 
 
+ALLA_TYPER = ("EQUITY", "ETF", "FUTURE", "INDEX", "CRYPTOCURRENCY", "MUTUALFUND")
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
-def _sok(term: str):
-    return data.sok(term, antal=10)
+def _sok(term: str, alla: bool = False):
+    try:
+        return data.sok(term, antal=10, typer=ALLA_TYPER) if alla else data.sok(term, antal=10)
+    except TypeError:  # äldre data.py utan typer
+        return data.sok(term, antal=10)
 
 
 def _etikett(t, namn, bors, exchange=""):
@@ -85,16 +97,23 @@ def _forslag(term: str):
     return [(_etikett(*x), x[0]) for x in _sorterad(_sok(term.strip())) if x[0]]
 
 
-def valj_aktie(key: str, label: str, placeholder: str = "Börja skriva, t.ex. Volvo, Nvidia eller AAPL …"):
-    """Visar sökrutan och returnerar vald ticker (eller None)."""
+def _forslag_alla(term: str):
+    if not term or len(term.strip()) < 2:
+        return []
+    return [(_etikett(*x), x[0]) for x in _sorterad(_sok(term.strip(), True)) if x[0]]
+
+
+def valj_aktie(key: str, label: str, placeholder: str = "Börja skriva, t.ex. Volvo, Nvidia eller AAPL …",
+               alla_typer: bool = False):
+    """Visar sökrutan och returnerar vald ticker (eller None). alla_typer=True tar även med råvaror, index och krypto."""
     if st_searchbox is not None:
-        return st_searchbox(_forslag, placeholder=placeholder, label=label, key=key)
+        return st_searchbox(_forslag_alla if alla_typer else _forslag, placeholder=placeholder, label=label, key=key)
     fras = st.text_input(label, placeholder=placeholder, key=f"{key}_text")
-    traffar = _sorterad(_sok(fras.strip())) if fras and len(fras.strip()) >= 2 else []
+    traffar = _sorterad(_sok(fras.strip(), alla_typer)) if fras and len(fras.strip()) >= 2 else []
     if not traffar:
         if fras:
             st.caption("Inga träffar.")
         return None
-    val = st.radio("Välj bolag", traffar, format_func=lambda x: _etikett(*x), key=f"{key}_val",
+    val = st.radio("Välj", traffar, format_func=lambda x: _etikett(*x), key=f"{key}_val",
                    label_visibility="collapsed")
     return val[0] if val else None
