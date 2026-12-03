@@ -145,6 +145,7 @@ def hamta(ticker: str) -> dict:
     # 40 rapporter ≈ 10 år, för historiskt P/E i vyn "Billig eller dyr?"
     d["rapportdatum"] = _df(lambda: t.get_earnings_dates(limit=40))
     d["eps_trend"] = _df(lambda: t.eps_trend)
+    d["nyheter"] = _safe(lambda: t.news, []) or []
     d["eps_prognos"] = _df(lambda: t.earnings_estimate)
     d["oms_prognos"] = _df(lambda: t.revenue_estimate)
     return d

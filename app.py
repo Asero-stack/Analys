@@ -10,6 +10,7 @@ import streamlit as st
 import data
 import fundamenta as F
 import vy_bedomning
+import vy_teknisk
 import vy_portfolj
 import vy_backtest
 import sokruta
@@ -148,9 +149,14 @@ dagar = (pd.Timestamp.now() - pd.Timestamp(g["senaste_rapport"])).days if g["sen
 if dagar is not None and dagar > 120:
     st.warning(f"Senaste rapporten är {dagar} dagar gammal. En ny rapport kan ha släppts som Yahoo ännu inte lagt in.")
 
-VYER = ["Fundamental analys", "Billig eller dyr?"]
-start_vy = 1 if st.query_params.get("vy", "") == "vardering" else 0
+VYER = ["Fundamental analys", "Teknisk analys", "Billig eller dyr?"]
+start_vy = {"teknisk": 1, "vardering": 2}.get(st.query_params.get("vy", ""), 0)
 vy = st.radio("Vy", VYER, index=start_vy, horizontal=True, label_visibility="collapsed")
+if vy == "Teknisk analys":
+    vy_teknisk.visa(d, g, r)
+    st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
+               "Utbildning och analysverktyg, inte finansiell rådgivning.")
+    st.stop()
 if vy == "Billig eller dyr?":
     vy_bedomning.visa(d, g, r)
     st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
