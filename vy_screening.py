@@ -148,11 +148,11 @@ def visa():
             "Kurs": r["pris"],
             "Trend": I.STADIER.get(r["stadium"], "–").split(" – ")[-1],
             "Över SMA 200": _pct(r["avst200"], 0, True), "Över SMA 50": _pct(r["avst50"], 0, True),
-            "RSI": round(r["rsi"]), "Till stöd": _pct(r["till_stod"], 1),
+            "RSI": None if r.get("rsi") is None else round(r["rsi"]), "Till stöd": _pct(r["till_stod"], 1),
             "Omsättning/år": _pct(r["oms_3"], 1, True), "Marginal": _pct(r["marginal"], 0),
-            "Insiderköp": "–" if r["insiderkop"] is None else r["insiderkop"],
+            "Insiderköp": "–" if r.get("insiderkop") is None else str(r["insiderkop"]),
             "Värdering": V.ZONER[r["zon"]] if r.get("zon") is not None else "–",
-            **{S.FILTER[nyckel][0]: ("✅" if v else "❌" if v is False else "–") for nyckel, v in k.items()},
+            **{"✓ " + S.FILTER[nyckel][0]: ("✅" if v else "❌" if v is False else "–") for nyckel, v in k.items()},
         })
     df = pd.DataFrame(tabell).sort_values(["_alla", "_antal"], ascending=False)
     alla = df[df["_alla"]]
@@ -168,7 +168,7 @@ def visa():
                 + f"</div><div style='font-size:13px;color:#5B6577;margin-top:6px'>Makroläge: {html.escape(regim)}</div></div>",
                 unsafe_allow_html=True)
 
-    visa_kol = ["Aktie", "Klarar"] + [S.FILTER[k][0] for k in aktiva] + \
+    visa_kol = ["Aktie", "Klarar"] + ["✓ " + S.FILTER[k][0] for k in aktiva] + \
         ["Kurs", "Trend", "Över SMA 200", "Över SMA 50", "RSI", "Till stöd", "Omsättning/år", "Marginal", "Insiderköp", "Värdering"]
     st.dataframe(df[visa_kol], hide_index=True, width="stretch",
                  column_config={"Kurs": st.column_config.NumberColumn(format="%.2f")})
