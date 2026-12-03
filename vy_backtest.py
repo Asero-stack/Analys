@@ -182,10 +182,21 @@ def visa():
 
     test = st.radio("Vilken regel vill du testa?",
                     ["GAV-principen: köp i steg vid stöd (regel 7)", "Säkra vinst vid +30 % (regel 4)",
-                     "Ny 100-dagars högsta efter lång tystnad (aktier, guld, index …)"],
+                     "Ny 100-dagars högsta efter lång tystnad (aktier, guld, index …)",
+                     "Trendfilter: 200-dagars medelvärde", "Swing på stöd och motstånd med stop-loss",
+                     "Torrt krut: reserv som köper vid börsfall"],
                     horizontal=True)
     if test.startswith("Ny 100"):
         _visa_hogsta()
+        return
+    if test.startswith("Trendfilter"):
+        _visa_trend()
+        return
+    if test.startswith("Swing"):
+        _visa_swing()
+        return
+    if test.startswith("Torrt krut"):
+        _visa_krut()
         return
 
     st.markdown("**Aktier och index att testa på**")
@@ -447,3 +458,241 @@ def _visa_hogsta():
                    "till stängningskursen efter 5, 21, 126 respektive 252 handelsdagar. Utdelningar ingår i aktiernas avkastning.")
     st.caption("Historisk avkastning är ingen garanti för framtida avkastning. Utbildning och analysverktyg, inte "
                "finansiell rådgivning.")
+
+
+# ---------- Gemensamt val av tillgångar för de nya testen ----------
+
+def _valj_tillgangar(nyckel, standard):
+    if nyckel not in st.session_state:
+        st.session_state[nyckel] = list(standard)
+    st.markdown("**Vad vill du testa på?**")
+    knappar = st.columns(len(SNABBVAL))
+    for kol, (namn, lista) in zip(knappar, SNABBVAL.items()):
+        if kol.button(namn, width="stretch", key=f"{nyckel}_{namn}"):
+            st.session_state[nyckel] = list(B.OMXS30) if lista is None else list(lista)
+            st.session_state.pop(f"{nyckel}_multi", None)
+            st.rerun()
+    valda = st.session_state[nyckel]
+    valda = st.multiselect("Valda", list(dict.fromkeys(valda + list(FORVAL) + B.OMXS30)), default=valda,
+                           format_func=_namn, key=f"{nyckel}_multi", label_visibility="collapsed")
+    st.session_state[nyckel] = valda
+    n = st.session_state.get(f"{nyckel}_n", 0)
+    ny = sokruta.valj_aktie(f"{nyckel}_sok_{n}", "Lägg till valfri tillgång",
+                            "Sök aktie, råvara, index eller krypto …", alla_typer=True)
+    if ny and ny not in valda:
+        st.session_state[nyckel] = valda + [ny]
+        st.session_state.pop(f"{nyckel}_multi", None)
+        st.session_state[f"{nyckel}_n"] = n + 1
+        st.rerun()
+    return valda
+
+
+def _hamta(valda):
+    with st.spinner("Hämtar kurshistorik …"):
+        kurser = {t: _kurser(t) for t in valda}
+    saknas = [t for t, df in kurser.items() if df is None or len(df) < 400]
+    if saknas:
+        st.warning("För lite kurshistorik för: " + ", ".join(_namn(t) for t in saknas))
+    return kurser
+
+
+def _kor_knapp(nyckel):
+    if st.button("Kör backtest", type="primary"):
+        st.session_state["bt_kor"] = nyckel
+    if st.session_state.get("bt_kor") != nyckel:
+        st.info("Välj inställningar och klicka på Kör backtest.")
+        return False
+    return True
+
+
+def _fot():
+    st.caption("Historisk avkastning är ingen garanti för framtida avkastning. Utbildning och analysverktyg, inte "
+               "finansiell rådgivning.")
+
+
+# ---------- D. Trendfilter ----------
+
+def _visa_trend():
+    st.markdown("Äg tillgången **bara när kursen ligger över sitt 200-dagars medelvärde** – annars ligger pengarna på "
+                "kontot. Jämförs med att bara äga hela tiden.")
+    valda = _valj_tillgangar("tr_valda", ["^OMX", "^GSPC", "^NDX", "^GDAXI"])
+    k = st.columns(4)
+    dagar = k[0].number_input("Medelvärde (dagar)", 20, 400, 200, 10)
+    start_ar = k[1].number_input("Testa från år", 1990, 2022, 2000)
+    courtage = k[2].number_input("Courtage + spread per byte (%)", 0.0, 2.0, 0.10, 0.05) / 100
+    ranta = k[3].number_input("Ränta på kontanter (% per år)", 0.0, 10.0, 2.0, 0.5) / 100
+    nyckel = ("trend", tuple(valda), dagar, start_ar, courtage, ranta)
+    if not _kor_knapp(nyckel) or not valda:
+        return
+    kurser = _hamta(valda)
+    provade = _forsok_raknare(nyckel)
+    res, kurvor = B.kor_trend(kurser, start_ar, dagar, courtage, ranta)
+    if res.empty:
+        st.error("För lite data. Välj ett senare startår eller andra tillgångar.")
+        return
+    an = A.trend(res, dagar, provade)
+    hela = res[res["period"] == "Hela perioden"]
+    _slutsats(an)
+    k = st.columns(2)
+    with k[0]:
+        _staplar(pd.DataFrame({"strategi": ["Bara äga", "Trendfilter"],
+                               "varde": [hela["cagr_h"].mean(), hela["cagr_s"].mean()]}), "Årlig avkastning i snitt")
+    with k[1]:
+        _staplar(pd.DataFrame({"strategi": ["Bara äga", "Trendfilter"],
+                               "varde": [hela["dd_h"].mean(), hela["dd_s"].mean()]}), "Största nedgång i snitt")
+    m = st.columns(3)
+    m[0].metric("Tid i marknaden", _pct(hela["tid"].mean(), 0))
+    m[1].metric("Byten per tillgång", f"{hela['affarer'].mean():.0f}")
+    m[2].metric("Sharpekvot, filter / äga", f"{hela['sharpe_s'].mean():.2f} / {hela['sharpe_h'].mean():.2f}".replace(".", ","),
+                help="Avkastning per risk. Högre är bättre.")
+    _analys(an)
+    with st.expander("Detaljer: per tillgång och utvecklingskurva"):
+        vis = res.copy()
+        vis["ticker"] = vis["ticker"].map(_namn)
+        for kol in ("cagr_s", "cagr_h"):
+            vis[kol] = vis[kol].map(lambda x: _pct(x, 1, True))
+        for kol in ("dd_s", "dd_h"):
+            vis[kol] = vis[kol].map(lambda x: _pct(x, 0))
+        vis = vis.rename(columns={"ticker": "Tillgång", "period": "Period", "cagr_s": "Årlig avk. filter",
+                                  "cagr_h": "Årlig avk. äga", "dd_s": "Största nedgång filter", "dd_h": "Största nedgång äga"})
+        st.dataframe(vis[["Tillgång", "Period", "Årlig avk. filter", "Årlig avk. äga", "Största nedgång filter",
+                          "Största nedgång äga"]], hide_index=True, width="stretch")
+        t = st.selectbox("Visa kurva för", list(kurvor), format_func=_namn)
+        kv = kurvor[t]
+        d = pd.DataFrame({"Trendfilter": kv["strategi"], "Bara äga": kv["behall"]})
+        d.index.name = "datum"
+        d = d.reset_index().melt("datum", var_name="Strategi", value_name="Värde")
+        st.altair_chart(alt.Chart(d).mark_line().encode(
+            x=alt.X("datum:T", title=None), y=alt.Y("Värde:Q", title="Värde av 1 krona", scale=alt.Scale(type="log")),
+            color=alt.Color("Strategi:N", scale=alt.Scale(domain=["Bara äga", "Trendfilter"], range=[GRA, BLA]),
+                            legend=alt.Legend(title=None, orient="bottom"))).properties(height=300), width="stretch")
+        st.caption(f"Så räknas det: köpsignal när stängningskursen ligger över {dagar}-dagars medelvärdet, säljsignal när den "
+                   "ligger under. Signalen gäller från nästa dag. Logaritmisk skala, så att lika stora procentuella rörelser "
+                   "ser lika stora ut.")
+    _fot()
+
+
+# ---------- E. Swing ----------
+
+def _visa_swing():
+    st.markdown("**Köp när kursen studsar på ett stöd**, sätt **stop-loss strax under stödet** och **sälj vid nästa "
+                "motstånd**. Varje affär jämförs med att bara äga aktien lika många dagar.")
+    valda = _valj_tillgangar("sw_valda", list(B.OMXS30))
+    k = st.columns(4)
+    start_ar = k[0].number_input("Testa från år", 1995, 2022, 2005)
+    narhet = k[1].number_input("Studs inom (%) från stödet", 0.5, 10.0, 2.0, 0.5) / 100
+    stop = k[2].number_input("Stop-loss under stödet (%)", 0.5, 15.0, 2.0, 0.5) / 100
+    courtage = k[3].number_input("Courtage + spread per affär (%)", 0.0, 2.0, 0.25, 0.05) / 100
+    k2 = st.columns(4)
+    max_dagar = k2[0].number_input("Sälj senast efter (dagar)", 5, 250, 60, 5)
+    mal_reserv = k2[1].number_input("Mål om inget motstånd finns (%)", 2, 50, 10) / 100
+    nyckel = ("swing", tuple(valda), start_ar, narhet, stop, courtage, max_dagar, mal_reserv)
+    if not _kor_knapp(nyckel) or not valda:
+        return
+    kurser = _hamta(valda)
+    provade = _forsok_raknare(nyckel)
+    with st.spinner("Letar stöd och simulerar affärer …"):
+        a = B.kor_swing(kurser, start_ar, narhet=narhet, stop_under=stop, mal_reserv=mal_reserv, max_dagar=max_dagar,
+                        courtage=courtage)
+    if a.empty:
+        st.warning("Inga affärer hittades med de här inställningarna.")
+        return
+    s = B.sammanfatta_swing(a)
+    an = A.swing(s, a, provade)
+    _slutsats(an)
+    k = st.columns([1.2, 1])
+    with k[0]:
+        _staplar(pd.DataFrame({"strategi": ["Bara äga lika länge", "Swingregeln"], "varde": [s["jfr"], s["snitt"]]}),
+                 "Snittavkastning per affär")
+    with k[1]:
+        m = st.columns(2)
+        m[0].metric("Antal affärer", s["antal"])
+        m[1].metric("Vinnande affärer", _pct(s["traffsakerhet"], 0))
+        m = st.columns(2)
+        m[0].metric("Snittvinst / snittförlust", f"{_pct(s['snittvinst'], 1, True)} / {_pct(s['snittforlust'], 1, True)}")
+        m[1].metric("Dagar per affär", f"{s['dagar']:.0f}")
+    _analys(an)
+    with st.expander("Detaljer: alla affärer och exempel"):
+        per = a.groupby("ticker").agg(n=("avk", "size"), snitt=("avk", "mean"), vinn=("avk", lambda x: (x > 0).mean())).reset_index()
+        per["ticker"] = per["ticker"].map(_namn)
+        per["snitt"] = per["snitt"].map(lambda x: _pct(x, 1, True))
+        per["vinn"] = per["vinn"].map(lambda x: _pct(x, 0))
+        st.dataframe(per.rename(columns={"ticker": "Aktie", "n": "Affärer", "snitt": "Snitt per affär", "vinn": "Vinnande"}),
+                     hide_index=True, width="stretch")
+        lista = a.sort_values("start", ascending=False).copy()
+        lista["Aktie"] = lista["ticker"].map(_namn)
+        lista["Köp"] = lista["start"].dt.strftime("%Y-%m-%d")
+        lista["Sälj"] = lista["datum_salj"].dt.strftime("%Y-%m-%d")
+        lista["Resultat"] = lista["avk"].map(lambda x: _pct(x, 1, True))
+        st.dataframe(lista[["Köp", "Aktie", "Sälj", "orsak", "Resultat", "dagar"]].rename(
+            columns={"orsak": "Såld pga", "dagar": "Dagar"}), hide_index=True, width="stretch")
+        val = st.selectbox("Visa en affär", list(range(min(len(lista), 300))),
+                           format_func=lambda j: f"{lista.iloc[j]['Köp']} · {lista.iloc[j]['Aktie']} · {lista.iloc[j]['Resultat']}")
+        r = lista.iloc[val]
+        df = kurser[r["ticker"]]
+        bit = df.loc[r["start"] - pd.Timedelta(days=120):r["datum_salj"] + pd.Timedelta(days=30), ["Close"]].reset_index()
+        bit.columns = ["datum", "kurs"]
+        nivaer = pd.DataFrame({"y": [r["stod"], r["stop"], r["mal"]], "namn": ["Stöd", "Stop-loss", "Mål (motstånd)"]})
+        ch = (alt.Chart(bit).mark_line(color="#0E1726").encode(x=alt.X("datum:T", title=None),
+                                                            y=alt.Y("kurs:Q", title=None, scale=alt.Scale(zero=False))) +
+              alt.Chart(nivaer).mark_rule(strokeDash=[6, 4]).encode(
+                  y="y:Q", color=alt.Color("namn:N", scale=alt.Scale(domain=["Stöd", "Stop-loss", "Mål (motstånd)"],
+                                                                     range=[GRON, ROD, BLA]),
+                                           legend=alt.Legend(title=None, orient="bottom"))) +
+              alt.Chart(pd.DataFrame({"x": [r["start"], r["datum_salj"]]})).mark_rule(color=GRA).encode(x="x:T"))
+        st.altair_chart(ch.properties(height=260), width="stretch")
+        st.caption("Grå lodräta linjer = köp och sälj. Så räknas det: stöd = lägsta kurs inom ±10 dagar under det senaste året, "
+                   "bekräftad före köpdagen. Signal när dagens lägsta kurs når stödet och dagen stänger över både stödet och "
+                   "öppningskursen. Köp på nästa dags öppning. Nås stop-loss och mål samma dag räknas stop-loss (försiktigt).")
+    _fot()
+
+
+# ---------- F. Torrt krut ----------
+
+def _visa_krut():
+    st.markdown("Jämför att vara **fullt investerad** med att ha **en del i reserv** som köper när index fallit från toppen. "
+                "När kursen gör ny topp byggs reserven upp igen.")
+    valda = _valj_tillgangar("kr_valda", ["^OMX", "^GSPC", "^NDX"])
+    k = st.columns(4)
+    reserv = k[0].number_input("Reserv (%)", 5, 50, 20, 5) / 100
+    niv_txt = k[1].text_input("Köp vid fall från toppen (%)", "10, 20")
+    horisont = k[2].number_input("Utvärdera efter (år)", 1, 15, 5) * 12
+    start_ar = k[3].number_input("Testa från år", 1990, 2020, 1995)
+    k2 = st.columns(4)
+    ranta = k2[0].number_input("Ränta på reserven (% per år)", 0.0, 10.0, 2.0, 0.5) / 100
+    courtage = k2[1].number_input("Courtage + spread (%)", 0.0, 2.0, 0.10, 0.05) / 100
+    try:
+        nivaer = tuple(sorted(float(x) / 100 for x in niv_txt.replace(";", ",").split(",") if x.strip()))
+        assert 1 <= len(nivaer) <= 4 and all(0 < n < 0.9 for n in nivaer)
+    except Exception:
+        st.error("Skriv 1–4 fallnivåer i procent, t.ex. 10, 20.")
+        return
+    nyckel = ("krut", tuple(valda), reserv, nivaer, horisont, start_ar, ranta, courtage)
+    if not _kor_knapp(nyckel) or not valda:
+        return
+    kurser = _hamta(valda)
+    provade = _forsok_raknare(nyckel)
+    res = B.dela_perioder(B.kor_krut(kurser, start_ar, horisont, reserv, nivaer, ranta, courtage))
+    if res.empty:
+        st.error("Inga startdatum att testa. Välj ett tidigare startår eller en kortare horisont.")
+        return
+    sam = B.sammanfatta(res, "full", "krut")
+    an = A.krut(res, sam, horisont, reserv, nivaer, ranta, provade)
+    h = sam.loc["Hela perioden"]
+    _slutsats(an)
+    k = st.columns(2)
+    with k[0]:
+        _staplar(pd.DataFrame({"strategi": ["Fullt investerad", "Med reserv"], "varde": [h["full"], h["krut"]]}),
+                 f"Snittavkastning efter {horisont // 12} år")
+    with k[1]:
+        _staplar(pd.DataFrame({"strategi": ["Fullt investerad", "Med reserv"],
+                               "varde": [res["dd_full"].mean(), res["dd_krut"].mean()]}), "Största nedgång i snitt")
+    m = st.columns(3)
+    m[0].metric("Reserven bättre", _pct(h["Andel där regeln vann"], 0))
+    m[1].metric("Köp från reserven per startdatum", f"{res['kop'].mean():.1f}".replace(".", ","))
+    m[2].metric("Startdatum", len(res))
+    _analys(an)
+    with st.expander("Detaljer: tabeller och fördelning"):
+        _sammanfattning(sam, "fullt investerad", "med reserv", "full", "krut")
+        _fordelning(res, "Med reserv minus fullt investerad")
+    _fot()

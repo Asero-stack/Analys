@@ -289,3 +289,216 @@ def langsta_tystnad(df, n=100, start_ar=None):
     if len(dagar) < 2:
         return None, int(len(dagar))
     return float(np.diff(dagar).max() / 252), int(len(dagar))
+
+
+# ---------- Gemensamma nyckeltal för strategier över tid ----------
+
+def nyckeltal(varde: pd.Series):
+    """Årlig avkastning, största nedgång, volatilitet och Sharpekvot (utan riskfri ränta) för en värdeserie."""
+    v = varde.dropna()
+    if len(v) < 30:
+        return {}
+    ar = (v.index[-1] - v.index[0]).days / 365.25
+    r = v.pct_change().dropna()
+    cagr = float((v.iloc[-1] / v.iloc[0]) ** (1 / ar) - 1) if ar > 0 else np.nan
+    vol = float(r.std() * np.sqrt(252))
+    return {"cagr": cagr, "maxdd": float((v / v.cummax() - 1).min()), "vol": vol,
+            "sharpe": float(r.mean() * 252 / vol) if vol > 0 else np.nan, "ar": ar}
+
+
+def _rantefaktor(ranta):
+    return (1 + ranta) ** (1 / 252) - 1
+
+
+# ---------- D. Trendfilter: 200-dagars medelvärde ----------
+
+def trendfilter(df, start_ar, dagar=200, courtage=0.0, ranta=0.0):
+    """Äg när stängningskursen ligger över sitt glidande medelvärde, annars kontanter (med ränta).
+    Signalen tas vid stängning och gäller från nästa dag – inga framtidsdata."""
+    c = df["Close"]
+    ma = c.rolling(dagar).mean()
+    over = (c > ma).astype(float)
+    pos = over.shift(1)  # position under dag t bestäms av stängningen dag t-1
+    r = c.pct_change()
+    byte = pos.diff().abs().fillna(0)
+    strat_r = pos * r + (1 - pos) * _rantefaktor(ranta) - byte * courtage
+    sub = df.index >= pd.Timestamp(f"{start_ar}-01-01")
+    sub &= ma.notna().values
+    strat = (1 + strat_r[sub].fillna(0)).cumprod()
+    hall = (1 + r[sub].fillna(0)).cumprod()
+    return {"strategi": strat, "behall": hall, "pos": pos[sub], "affarer": int(byte[sub].sum()),
+            "tid_i_marknaden": float(pos[sub].mean())}
+
+
+def kor_trend(kurser, start_ar, dagar, courtage, ranta, andel_utv=0.7):
+    rader, kurvor = [], {}
+    for t, df in kurser.items():
+        if df is None or len(df) < dagar + 300:
+            continue
+        res = trendfilter(df, start_ar, dagar, courtage, ranta)
+        if len(res["strategi"]) < 300:
+            continue
+        kurvor[t] = res
+        grans = res["strategi"].index[int(len(res["strategi"]) * andel_utv)]
+        for period, mask in [("Hela perioden", slice(None)),
+                             ("Utvecklingsperiod", res["strategi"].index <= grans),
+                             ("Testperiod", res["strategi"].index > grans)]:
+            s, h = res["strategi"][mask], res["behall"][mask]
+            ks, kh = nyckeltal(s), nyckeltal(h)
+            if not ks:
+                continue
+            rader.append({"ticker": t, "period": period, "cagr_s": ks["cagr"], "cagr_h": kh["cagr"],
+                          "dd_s": ks["maxdd"], "dd_h": kh["maxdd"], "sharpe_s": ks["sharpe"], "sharpe_h": kh["sharpe"],
+                          "vol_s": ks["vol"], "vol_h": kh["vol"], "affarer": res["affarer"],
+                          "tid": res["tid_i_marknaden"]})
+    return pd.DataFrame(rader), kurvor
+
+
+# ---------- E. Swing på stöd och motstånd med stop-loss ----------
+
+def pivot_toppar(df: pd.DataFrame, k: int = 10) -> pd.Series:
+    """Lokala toppar (High högst inom ±k dagar), indexerade på dagen då toppen blev bekräftad."""
+    high = df["High"]
+    fonster = high.rolling(2 * k + 1, center=True).max()
+    toppar = high[high == fonster]
+    bekraftad = [df.index[min(df.index.get_loc(d) + k, len(df) - 1)] for d in toppar.index]
+    return pd.Series(toppar.values, index=pd.DatetimeIndex(bekraftad)).sort_index()
+
+
+def swing(df, start_ar, narhet=0.02, stop_under=0.02, mal_reserv=0.10, max_dagar=60, courtage=0.0, k=10):
+    """Köp när dagens lägsta kurs når ett stöd (inom `narhet`) och dagen stänger över stödet och över öppningen (studs).
+    Köp på nästa dags öppning. Stop-loss `stop_under` under stödet. Sälj vid närmaste motstånd ovanför (bekräftad topp),
+    annars vid +`mal_reserv`. Sälj senast efter `max_dagar`. En affär i taget."""
+    bottnar, toppar = pivot_bottnar(df, k), pivot_toppar(df, k)
+    o, h, l, c = (df[x].values for x in ("Open", "High", "Low", "Close"))
+    idx = df.index
+    start_i = max(int(np.searchsorted(idx, pd.Timestamp(f"{start_ar}-01-01"))), 260)
+    affarer = []
+    i = start_i
+    while i < len(df) - 2:
+        d = idx[i]
+        stod_kand = bottnar[(bottnar.index <= d) & (bottnar.index > d - pd.Timedelta(days=365))]
+        stod_kand = stod_kand[stod_kand < c[i]]
+        signal = None
+        if len(stod_kand):
+            stod = float(stod_kand.max())  # närmaste stöd under kursen
+            if l[i] <= stod * (1 + narhet) and c[i] > stod and c[i] > o[i]:
+                signal = stod
+        if signal is None:
+            i += 1
+            continue
+        inkop_i = i + 1
+        inkop = o[inkop_i]
+        stop = signal * (1 - stop_under)
+        if inkop <= stop:
+            i += 1
+            continue
+        mot = toppar[(toppar.index <= d) & (toppar.index > d - pd.Timedelta(days=365))]
+        mot = mot[mot > inkop * 1.01]
+        mal = float(mot.min()) if len(mot) else inkop * (1 + mal_reserv)
+        utfall, salj_i, orsak = None, None, None
+        for j in range(inkop_i, min(inkop_i + max_dagar, len(df))):
+            if l[j] <= stop:  # stop-loss först om båda nås samma dag (försiktigt antagande)
+                utfall, salj_i, orsak = min(stop, o[j]) if j > inkop_i else stop, j, "Stop-loss"
+                break
+            if h[j] >= mal:
+                utfall, salj_i, orsak = max(mal, o[j]) if j > inkop_i else mal, j, "Motstånd"
+                break
+        if utfall is None:
+            salj_i = min(inkop_i + max_dagar - 1, len(df) - 1)
+            utfall, orsak = c[salj_i], "Tiden ute"
+        avk = (utfall * (1 - courtage)) / (inkop * (1 + courtage)) - 1
+        dagar = salj_i - inkop_i + 1
+        # Jämförelse: att bara äga aktien lika många dagar från samma dag
+        jfr = c[min(inkop_i + dagar - 1, len(df) - 1)] / o[inkop_i] - 1
+        affarer.append({"start": idx[inkop_i], "inkop": float(inkop), "stod": signal, "stop": float(stop), "mal": float(mal),
+                        "salj": float(utfall), "datum_salj": idx[salj_i], "avk": float(avk), "dagar": int(dagar),
+                        "orsak": orsak, "jfr": float(jfr)})
+        i = salj_i + 1
+    return pd.DataFrame(affarer)
+
+
+def kor_swing(kurser, start_ar, **kw):
+    delar = []
+    for t, df in kurser.items():
+        if df is None or len(df) < 400:
+            continue
+        a = swing(df, start_ar, **kw)
+        if len(a):
+            a["ticker"] = t
+            delar.append(a)
+    return pd.concat(delar, ignore_index=True) if delar else pd.DataFrame()
+
+
+def sammanfatta_swing(a: pd.DataFrame):
+    if a.empty:
+        return {}
+    vinst, forlust = a[a["avk"] > 0]["avk"], a[a["avk"] <= 0]["avk"]
+    pf = float(vinst.sum() / -forlust.sum()) if len(forlust) and forlust.sum() < 0 else np.nan
+    t = float(a["avk"].mean() / (a["avk"].std(ddof=1) / np.sqrt(len(a)))) if len(a) > 2 and a["avk"].std() > 0 else np.nan
+    return {"antal": len(a), "traffsakerhet": float((a["avk"] > 0).mean()), "snitt": float(a["avk"].mean()),
+            "median": float(a["avk"].median()), "snittvinst": float(vinst.mean()) if len(vinst) else np.nan,
+            "snittforlust": float(forlust.mean()) if len(forlust) else np.nan, "profitfaktor": pf,
+            "dagar": float(a["dagar"].mean()), "jfr": float(a["jfr"].mean()), "t": t,
+            "orsaker": a["orsak"].value_counts(normalize=True).to_dict()}
+
+
+# ---------- F. Torrt krut: kontanter som köper vid börsfall ----------
+
+def krut_ett_fonster(c: np.ndarray, i0, horisont, reserv=0.2, nivaer=(0.10, 0.20), ranta_d=0.0, courtage=0.0):
+    """Fullt investerad jämfört med (1-reserv) investerat + reserv i kontanter. Reserven köper i lika delar
+    när kursen fallit till varje nivå under toppen (räknat från start). När kursen gör ny topp efter att reserven
+    använts byggs reserven upp igen (sälj ner till 1-reserv)."""
+    slut = min(i0 + horisont, len(c) - 1)
+    p0 = c[i0]
+    full = (1 - courtage) / p0
+    andelar = (1 - reserv) * (1 - courtage) / p0
+    kassa = reserv
+    topp = p0
+    anvanda = [False] * len(nivaer)
+    kop = 0
+    v_full, v_krut = [], []
+    for j in range(i0 + 1, slut + 1):
+        pris = c[j]
+        kassa *= 1 + ranta_d
+        if pris > topp:
+            topp = pris
+            if any(anvanda):  # ny topp: bygg upp reserven igen
+                varde = andelar * pris + kassa
+                mal_kassa = reserv * varde
+                if kassa < mal_kassa:
+                    salj = (mal_kassa - kassa) / pris
+                    andelar -= salj
+                    kassa += salj * pris * (1 - courtage)
+                anvanda = [False] * len(nivaer)
+        fall = 1 - pris / topp
+        for n, niva in enumerate(nivaer):
+            if not anvanda[n] and fall >= niva and kassa > 0:
+                belopp = min(kassa, reserv / len(nivaer) * (andelar * pris + kassa) / (1.0))
+                belopp = min(kassa, belopp)
+                andelar += belopp * (1 - courtage) / pris
+                kassa -= belopp
+                anvanda[n] = True
+                kop += 1
+        v_full.append(full * pris)
+        v_krut.append(andelar * pris + kassa)
+    vf, vk = np.array(v_full), np.array(v_krut)
+
+    def dd(v):
+        return float((v / np.maximum.accumulate(v) - 1).min()) if len(v) else np.nan
+    return {"full": vf[-1] - 1, "krut": vk[-1] - 1, "skillnad": vk[-1] - vf[-1], "dd_full": dd(vf), "dd_krut": dd(vk),
+            "kop": kop}
+
+
+def kor_krut(kurser, start_ar, horisont_man, reserv, nivaer, ranta, courtage):
+    rader = []
+    h = horisont_man * HANDELSDAGAR_PER_MAN
+    for t, df in kurser.items():
+        if df is None or len(df) < 400:
+            continue
+        c = df["Close"].values
+        for i0 in startpunkter(df, start_ar, h):
+            r = krut_ett_fonster(c, i0, h, reserv, nivaer, _rantefaktor(ranta), courtage)
+            r["ticker"], r["start"] = t, df.index[i0]
+            rader.append(r)
+    return pd.DataFrame(rader)
