@@ -391,3 +391,50 @@ def krut(res, sam, horisont, reserv, nivaer, ranta, provade):
             "**Köp vid djupare fall:** t.ex. −15 % och −30 %, så att reserven bara används i verkliga krascher."]
     return {"dom": dom, "farg": farg, "rubrik": rubrik, "ingress": ingress, "varfor": varfor, "palitlighet": pal,
             "inte": inte, "gora": gora}
+
+
+def kombination(res, provade):
+    bas = res.iloc[0]
+    hjalper, stjalper, for_fa = [], [], []
+    for _, r in res.iloc[1:].iterrows():
+        if r["antal"] < 30:
+            for_fa.append(r["Variant"])
+            continue
+        du, dt = r["utv"] - bas["utv"], r["test"] - bas["test"]
+        if du > 0 and dt > 0:
+            hjalper.append((r["Variant"], r["snitt"] - bas["snitt"]))
+        elif du < 0 and dt < 0:
+            stjalper.append((r["Variant"], r["snitt"] - bas["snitt"]))
+    if hjalper:
+        dom, farg = "Några filter hjälper", "gron"
+        rubrik = "Filter som förbättrade resultatet i båda perioderna: " + ", ".join(v.replace("+ ", "") for v, _ in hjalper) + "."
+    elif stjalper and not hjalper:
+        dom, farg = "Filtren hjälpte inte", "rod"
+        rubrik = "Inget filter förbättrade swingregeln stabilt – flera gjorde den sämre."
+    else:
+        dom, farg = "Ingen tydlig effekt", "gul"
+        rubrik = "Inget filter förbättrade resultatet i både utvecklings- och testperioden."
+    ingress = (f"Utan filter: {int(bas['antal'])} affärer, {_p(bas['snitt'], 2, True)} i snitt per affär. "
+               "Varje filter läggs till ett i taget, och sist alla tillsammans.")
+    varfor = []
+    for v, d in hjalper:
+        varfor.append(f"**{v.replace('+ ', '')} hjälpte:** {_pe(d, 2)} per affär jämfört med utan filter, och bättre i båda perioderna.")
+    for v, d in stjalper:
+        varfor.append(f"**{v.replace('+ ', '')} stjälpte:** {_pe(d, 2)} per affär, sämre i båda perioderna.")
+    if for_fa:
+        varfor.append("**För få affärer (under 30) för att bedöma:** " + ", ".join(v.replace("+ ", "") for v in for_fa)
+                      + ". Ju fler filter, desto färre affärer – och desto osäkrare resultat.")
+    varfor.append("**Fler filter ger alltid färre affärer.** Ett filter är bara värt något om snittet per affär blir bättre "
+                  "– inte bara om antalet minskar.")
+    pal = [("neutral", "Ett filter räknas som hjälpsamt bara om det förbättrar resultatet i både utvecklings- och testperioden."),
+           ("varning" if provade > 3 else "neutral",
+            f"Du har provat {provade} olika inställningar. Kombinationstester är där överanpassning är lättast – "
+            "bestäm gränserna (t.ex. RSI 40, 15 %) i förväg.")]
+    inte = ["**Fundamenta, insiderköp och makro** ingår inte – de kräver historisk data som inte finns gratis.",
+            "**Överlevnadsbias** om du testar dagens OMXS30-bolag.",
+            "**Din egen bedömning** av stöd och nyheter."]
+    gora = ["**Behåll bara filter som hjälper i båda perioderna** och lägg in dem i checklistan innan köp.",
+            "**Använd screeningen** för att hitta bolag som klarar de filter som visat sig hjälpa.",
+            "**Följ upp i journalen** – fungerar filtren lika bra med riktiga pengar?"]
+    return {"dom": dom, "farg": farg, "rubrik": rubrik, "ingress": ingress, "varfor": varfor, "palitlighet": pal,
+            "inte": inte, "gora": gora}

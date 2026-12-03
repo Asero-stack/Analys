@@ -365,25 +365,46 @@ def pivot_toppar(df: pd.DataFrame, k: int = 10) -> pd.Series:
     return pd.Series(toppar.values, index=pd.DatetimeIndex(bekraftad)).sort_index()
 
 
-def swing(df, start_ar, narhet=0.02, stop_under=0.02, mal_reserv=0.10, max_dagar=60, courtage=0.0, k=10):
+def swing(df, start_ar, narhet=0.02, stop_under=0.02, mal_reserv=0.10, max_dagar=60, courtage=0.0, k=10, filt=None):
     """Köp när dagens lägsta kurs når ett stöd (inom `narhet`) och dagen stänger över stödet och över öppningen (studs).
     Köp på nästa dags öppning. Stop-loss `stop_under` under stödet. Sälj vid närmaste motstånd ovanför (bekräftad topp),
     annars vid +`mal_reserv`. Sälj senast efter `max_dagar`. En affär i taget."""
     bottnar, toppar = pivot_bottnar(df, k), pivot_toppar(df, k)
+    filt = filt or {}
+    if filt:
+        import indikatorer as I
+        cs = df["Close"]
+        f_trend = (cs > cs.rolling(200).mean()).values
+        f_avst = (cs / cs.rolling(50).mean() - 1).values
+        f_rsi = I.rsi(cs).values
+        f_candle = I.positiv_candle_serie(df).values
     o, h, l, c = (df[x].values for x in ("Open", "High", "Low", "Close"))
     idx = df.index
     start_i = max(int(np.searchsorted(idx, pd.Timestamp(f"{start_ar}-01-01"))), 260)
     affarer = []
     i = start_i
+    b_dat, b_val = bottnar.index.values, bottnar.values
+    t_dat, t_val = toppar.index.values, toppar.values
+    ett_ar = np.timedelta64(365, "D")
     while i < len(df) - 2:
         d = idx[i]
-        stod_kand = bottnar[(bottnar.index <= d) & (bottnar.index > d - pd.Timedelta(days=365))]
-        stod_kand = stod_kand[stod_kand < c[i]]
+        dv = d.to_datetime64()
+        a_, b_ = np.searchsorted(b_dat, dv - ett_ar, side="right"), np.searchsorted(b_dat, dv, side="right")
+        kand = b_val[a_:b_]
+        kand = kand[kand < c[i]]
         signal = None
-        if len(stod_kand):
-            stod = float(stod_kand.max())  # närmaste stöd under kursen
+        if len(kand):
+            stod = float(kand.max())  # närmaste stöd under kursen
             if l[i] <= stod * (1 + narhet) and c[i] > stod and c[i] > o[i]:
                 signal = stod
+                if filt.get("trend") and not f_trend[i]:
+                    signal = None
+                if signal and filt.get("avst50") is not None and not (f_avst[i] <= filt["avst50"]):
+                    signal = None
+                if signal and filt.get("rsi") is not None and not (f_rsi[i] < filt["rsi"]):
+                    signal = None
+                if signal and filt.get("candle") and not f_candle[i]:
+                    signal = None
         if signal is None:
             i += 1
             continue
@@ -393,7 +414,8 @@ def swing(df, start_ar, narhet=0.02, stop_under=0.02, mal_reserv=0.10, max_dagar
         if inkop <= stop:
             i += 1
             continue
-        mot = toppar[(toppar.index <= d) & (toppar.index > d - pd.Timedelta(days=365))]
+        a_, b_ = np.searchsorted(t_dat, dv - ett_ar, side="right"), np.searchsorted(t_dat, dv, side="right")
+        mot = t_val[a_:b_]
         mot = mot[mot > inkop * 1.01]
         mal = float(mot.min()) if len(mot) else inkop * (1 + mal_reserv)
         utfall, salj_i, orsak = None, None, None
@@ -502,3 +524,41 @@ def kor_krut(kurser, start_ar, horisont_man, reserv, nivaer, ranta, courtage):
             r["ticker"], r["start"] = t, df.index[i0]
             rader.append(r)
     return pd.DataFrame(rader)
+
+
+
+# ---------- G. Kombinationstest: vad tillför varje filter? ----------
+
+def kor_kombination(kurser, start_ar, filter_val: dict, **kw):
+    """Kör swingregeln utan filter, med ett filter i taget och med alla. filter_val t.ex.
+    {"trend": True, "avst50": 0.15, "rsi": 40, "candle": True}."""
+    varianter = {"Bara studs på stöd": {}}
+    namn = {"trend": "+ Över SMA 200", "avst50": "+ Inte rusat", "rsi": "+ RSI-svacka", "candle": "+ Positiv candle"}
+    for k, v in filter_val.items():
+        varianter[namn[k]] = {k: v}
+    if len(filter_val) > 1:
+        varianter["Alla filter"] = dict(filter_val)
+    ut = []
+    affarer = {}
+    for vnamn, filt in varianter.items():
+        delar = []
+        for t, df in kurser.items():
+            if df is None or len(df) < 400:
+                continue
+            a = swing(df, start_ar, filt=filt, **kw)
+            if len(a):
+                a["ticker"] = t
+                delar.append(a)
+        a = pd.concat(delar, ignore_index=True) if delar else pd.DataFrame()
+        affarer[vnamn] = a
+        if a.empty:
+            ut.append({"Variant": vnamn, "antal": 0})
+            continue
+        grans = a["start"].min() + (a["start"].max() - a["start"].min()) * 0.7
+        s_ = sammanfatta_swing(a)
+        utv, test = a[a["start"] <= grans], a[a["start"] > grans]
+        ut.append({"Variant": vnamn, "antal": s_["antal"], "snitt": s_["snitt"], "jfr": s_["jfr"],
+                   "traff": s_["traffsakerhet"], "pf": s_["profitfaktor"], "t": s_["t"],
+                   "utv": float(utv["avk"].mean()) if len(utv) else np.nan,
+                   "test": float(test["avk"].mean()) if len(test) else np.nan})
+    return pd.DataFrame(ut), affarer

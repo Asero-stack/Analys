@@ -221,3 +221,28 @@ def nyhetslista(nyheter, df, index_df=None, antal=10):
         if len(ut) >= antal:
             break
     return pd.DataFrame(ut)
+
+
+def positiv_candle_serie(df: pd.DataFrame, fonster: int = 3) -> pd.Series:
+    """True de dagar då en hammer eller bullish engulfing förekommit de senaste `fonster` dagarna (för backtest)."""
+    o, h, l, c = (df[x] for x in ("Open", "High", "Low", "Close"))
+    kropp = (c - o).abs()
+    spann = (h - l).replace(0, np.nan)
+    over = h - np.maximum(o, c)
+    under = np.minimum(o, c) - l
+    ned_fore = c.shift(1) < c.shift(5)
+    hammer = (under >= 2 * kropp) & (over <= kropp * 0.5) & (kropp / spann > 0.1) & ned_fore
+    engulf = (c > o) & (c.shift(1) < o.shift(1)) & (c >= o.shift(1)) & (o <= c.shift(1)) & ned_fore
+    return (hammer | engulf).fillna(False).rolling(fonster).max().fillna(0).astype(bool)
+
+
+MAKRO = {
+    ("Stigande", "Fallande"): ("Återhämtning", "#0F766E",
+        "Bästa läget för aktier. Cykliska bolag och tillväxtbolag brukar gå bäst. Normal eller hög risk i swing."),
+    ("Stigande", "Stigande"): ("Överhettning", "#A16207",
+        "Aktier kan fortsätta upp men räntorna stiger. Råvaror och energi brukar gå bra. Var försiktig med dyra tillväxtbolag."),
+    ("Fallande", "Stigande"): ("Stagflation", "#C2410C",
+        "Svårast för aktier. Håll mer kontanter, minska swing, föredra dagligvaror, hälsovård och bolag med prissättningsmakt."),
+    ("Fallande", "Fallande"): ("Avmattning", "#A16207",
+        "Räntorna faller. Defensiva bolag och kvalitetsbolag brukar klara sig bäst. Vänta på trendvändning innan mer risk."),
+}

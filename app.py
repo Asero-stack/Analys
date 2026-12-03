@@ -11,6 +11,7 @@ import data
 import fundamenta as F
 import vy_bedomning
 import vy_teknisk
+import vy_screening
 import vy_portfolj
 import vy_backtest
 import sokruta
@@ -77,10 +78,15 @@ def sok(fras):
     return data.sok(fras)
 
 
-LAGEN = ["Aktieanalys", "Portfölj", "Backtest"]
-_start = {"portfolj": 1, "backtest": 2}.get(st.query_params.get("vy", ""), 0)
+LAGEN = ["Aktieanalys", "Screening / filter", "Portfölj", "Backtest"]
+_start = {"screening": 1, "portfolj": 2, "backtest": 3}.get(st.query_params.get("vy", ""), 0)
 with st.sidebar:
     lage = st.radio("Vad vill du göra?", LAGEN, index=_start)
+if lage == "Screening / filter":
+    vy_screening.visa()
+    st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
+               "Utbildning och analysverktyg, inte finansiell rådgivning.")
+    st.stop()
 if lage == "Backtest":
     vy_backtest.visa()
     st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet.")
@@ -90,7 +96,7 @@ if lage == "Portfölj":
     st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
                "Utbildning och analysverktyg, inte finansiell rådgivning.")
     st.stop()
-if st.query_params.get("vy") in ("portfolj", "backtest"):
+if st.query_params.get("vy") in ("portfolj", "backtest", "screening"):
     st.query_params.pop("vy", None)
 
 with st.sidebar:

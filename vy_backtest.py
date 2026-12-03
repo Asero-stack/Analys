@@ -184,8 +184,11 @@ def visa():
                     ["GAV-principen: köp i steg vid stöd (regel 7)", "Säkra vinst vid +30 % (regel 4)",
                      "Ny 100-dagars högsta efter lång tystnad (aktier, guld, index …)",
                      "Trendfilter: 200-dagars medelvärde", "Swing på stöd och motstånd med stop-loss",
-                     "Torrt krut: reserv som köper vid börsfall"],
+                     "Torrt krut: reserv som köper vid börsfall", "Kombinationstest: vad tillför varje filter?"],
                     horizontal=True)
+    if test.startswith("Kombinationstest"):
+        _visa_kombination()
+        return
     if test.startswith("Ny 100"):
         _visa_hogsta()
         return
@@ -695,4 +698,63 @@ def _visa_krut():
     with st.expander("Detaljer: tabeller och fördelning"):
         _sammanfattning(sam, "fullt investerad", "med reserv", "full", "krut")
         _fordelning(res, "Med reserv minus fullt investerad")
+    _fot()
+
+
+# ---------- G. Kombinationstest ----------
+
+def _visa_kombination():
+    st.markdown("Swingregeln (köp vid studs på stöd, stop-loss under stödet, sälj vid motstånd) körs **först utan filter**, "
+                "sedan med **ett filter i taget** och sist med **alla**. Då ser du vad varje filter tillför.")
+    valda = _valj_tillgangar("ko_valda", list(B.OMXS30))
+    st.markdown("**Filter att testa**")
+    f = st.columns(4)
+    filt = {}
+    if f[0].checkbox("Över SMA 200", True, key="ko_t"):
+        filt["trend"] = True
+    if f[1].checkbox("Inte rusat", True, key="ko_a"):
+        filt["avst50"] = f[1].number_input("Högst över SMA 50 (%)", 1, 50, 15, key="ko_av") / 100
+    if f[2].checkbox("RSI-svacka", True, key="ko_r"):
+        filt["rsi"] = f[2].number_input("RSI under", 10, 90, 40, key="ko_rv")
+    if f[3].checkbox("Positiv candle", True, key="ko_c"):
+        filt["candle"] = True
+    k = st.columns(3)
+    start_ar = k[0].number_input("Testa från år", 1995, 2022, 2005, key="ko_ar")
+    courtage = k[1].number_input("Courtage + spread per affär (%)", 0.0, 2.0, 0.25, 0.05, key="ko_ct") / 100
+    stop = k[2].number_input("Stop-loss under stödet (%)", 0.5, 15.0, 2.0, 0.5, key="ko_st") / 100
+    if not filt:
+        st.info("Välj minst ett filter.")
+        return
+    nyckel = ("kombination", tuple(valda), tuple(sorted(filt.items())), start_ar, courtage, stop)
+    if not _kor_knapp(nyckel) or not valda:
+        return
+    kurser = _hamta(valda)
+    provade = _forsok_raknare(nyckel)
+    with st.spinner("Kör swingregeln med varje filter …"):
+        res, affarer = B.kor_kombination(kurser, start_ar, filt, stop_under=stop, courtage=courtage)
+    if res.empty or res.iloc[0]["antal"] == 0:
+        st.warning("Inga affärer hittades.")
+        return
+    an = A.kombination(res, provade)
+    _slutsats(an)
+    d = res[res["antal"] > 0][["Variant", "snitt"]].rename(columns={"Variant": "strategi", "snitt": "varde"})
+    d["etikett"] = d["varde"].map(lambda x: _pct(x, 2, True))
+    d["farg"] = np.where(d["varde"] >= 0, "plus", "minus")
+    bas = alt.Chart(d).encode(y=alt.Y("strategi:N", sort=None, title=None, axis=alt.Axis(labelLimit=220)),
+                              x=alt.X("varde:Q", title="Snitt per affär efter courtage", axis=alt.Axis(format="%")))
+    st.altair_chart((bas.mark_bar(cornerRadiusEnd=4).encode(color=alt.Color("farg:N", scale=alt.Scale(
+        domain=["plus", "minus"], range=[GRON, ROD]), legend=None)) +
+        bas.mark_text(align="left", dx=6, fontWeight="bold").encode(text="etikett:N")).properties(height=40 * len(d) + 20),
+        width="stretch")
+    vis = pd.DataFrame({
+        "Variant": res["Variant"], "Affärer": res["antal"].astype(int),
+        "Snitt per affär": res["snitt"].map(lambda x: _pct(x, 2, True)),
+        "Utvecklingsperiod": res["utv"].map(lambda x: _pct(x, 2, True)),
+        "Testperiod": res["test"].map(lambda x: _pct(x, 2, True)),
+        "Vinnande": res["traff"].map(lambda x: _pct(x, 0)),
+        "Profitfaktor": res["pf"].map(lambda x: "–" if x != x else str(round(x, 2)).replace(".", ",")),
+        "Bara äga lika länge": res["jfr"].map(lambda x: _pct(x, 2, True)),
+    })
+    st.dataframe(vis, hide_index=True, width="stretch")
+    _analys(an)
     _fot()

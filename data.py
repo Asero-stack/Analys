@@ -112,6 +112,14 @@ def kurs_historik(ticker: str) -> pd.DataFrame:
     return hist[~hist.index.duplicated(keep="last")]
 
 
+def hamta_screening(ticker: str) -> dict:
+    """Det screeningen behöver: 10 års kurser, rapporthistorik, årsrapporter och insynshandel (4 anrop)."""
+    t = yf.Ticker(ticker)
+    hist = _df(lambda: t.history(period="10y", auto_adjust=False))
+    return {"ticker": ticker.upper(), "hist": hist, "ia": _df(lambda: t.income_stmt),
+            "rapportdatum": _df(lambda: t.get_earnings_dates(limit=40)), "insiders": _df(lambda: t.insider_transactions)}
+
+
 def valutakurs(fran: str, till: str) -> pd.Series:
     """Daglig växelkurs senaste året, t.ex. USD → SEK. Tom serie om det inte går."""
     if not fran or not till or fran == till:
