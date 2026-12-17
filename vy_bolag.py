@@ -297,14 +297,22 @@ def flik_fair_value(d, g, r, betyg, wacc, tg):
 
 def visa(d, g, r, flik, frek_namn, ar, wacc, tg, index_kurs=None):
     frek = FREKVENS[frek_namn]
-    s = BT.hjalptal(d, N.senaste(d))
-    betyg = BT.alla(d, g, r, s, index_kurs)
+
+    def sakert(f, *a, standard=None):
+        try:
+            return f(*a)
+        except Exception as e:  # ett datafel i en del ska inte stoppa hela vyn
+            st.warning(f"En del av analysen kunde inte räknas för den här aktien ({type(e).__name__}). "
+                       "Det beror oftast på ofullständig data från Yahoo.")
+            return standard
+    s = sakert(lambda: BT.hjalptal(d, N.senaste(d)), standard={})
+    betyg = sakert(BT.alla, d, g, r, s, index_kurs, standard={f: {"varde": None, "delar": []} for f in BT.FAKTORER})
     if flik == "Översikt":
-        flik_oversikt(d, g, r, betyg, N.berakna(d, "Q", ar))
+        flik_oversikt(d, g, r, betyg, sakert(N.berakna, d, "Q", ar, standard=pd.DataFrame()))
     elif flik == "Fair value":
         flik_fair_value(d, g, r, betyg, wacc, tg)
     else:
-        tab = N.berakna(d, frek, ar)
+        tab = sakert(N.berakna, d, frek, ar, standard=pd.DataFrame())
         if tab.empty:
             st.warning("Ingen rapportdata hittades för den här aktien.")
             return

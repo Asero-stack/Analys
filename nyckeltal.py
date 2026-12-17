@@ -93,6 +93,7 @@ def _tabell(d, kallor, nycklar):
             ut[n] = s
     df = pd.DataFrame(ut)
     df.index = pd.DatetimeIndex(df.index)
+    df = df[~df.index.duplicated(keep="last")].sort_index()
     for n in nycklar:
         if n not in df:
             df[n] = np.nan
@@ -116,7 +117,9 @@ def _kvartal_eps(d, eps_stmt):
     # Rapportens kvartalsslut kan avvika några dagar – matcha på kvartal
     stmt = eps_stmt.copy()
     stmt.index = stmt.index.to_period("Q").to_timestamp(how="end").normalize()
-    return stmt.combine_first(s).sort_index()
+    stmt = stmt[~stmt.index.duplicated(keep="last")]
+    ut = stmt.combine_first(s).sort_index()
+    return ut[~ut.index.duplicated(keep="last")]
 
 
 def _r12(df):
@@ -170,6 +173,7 @@ def berakna(d: dict, frek: str = "Q", ar: int = 3) -> pd.DataFrame:
         if not fl.empty:
             fl.index = fl.index.to_period("Q").to_timestamp(how="end").normalize()
             fl = fl[~fl.index.duplicated(keep="last")]
+        eps = eps[~eps.index.duplicated(keep="last")]
         fl = fl.reindex(fl.index.union(eps.index))
         fl["eps"] = fl["eps"].combine_first(eps) if "eps" in fl else eps
         fl = fl.sort_index()
