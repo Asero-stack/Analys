@@ -27,13 +27,14 @@ def symbol(ticker: str) -> str:
 
 
 def diagram(ticker: str, hojd: int = 520, intervall: str = "D", sma200: bool = True):
-    cfg = {"autosize": True, "symbol": symbol(ticker), "interval": intervall, "timezone": "Europe/Stockholm",
+    cfg = {"width": "100%", "height": hojd - 10, "symbol": symbol(ticker), "interval": intervall, "timezone": "Europe/Stockholm",
            "theme": "light", "style": "1", "locale": "sv_SE", "allow_symbol_change": True, "withdateranges": True,
            "hide_side_toolbar": False, "details": False, "calendar": False, "support_host": "https://www.tradingview.com"}
     if sma200:
         cfg["studies"] = [{"id": "MASimple@tv-basicstudies", "inputs": {"length": 200}}]
-    html = (f"<div class='tradingview-widget-container' style='height:{hojd}px;width:100%'>"
-            f"<div class='tradingview-widget-container__widget' style='height:{hojd - 20}px;width:100%'></div>"
+    html = ("<style>html,body{margin:0;padding:0;height:100%;overflow:hidden}</style>"
+            f"<div class='tradingview-widget-container' style='height:{hojd - 10}px;width:100%'>"
+            f"<div class='tradingview-widget-container__widget' style='height:{hojd - 10}px;width:100%'></div>"
             "<script type='text/javascript' src='https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js' async>"
             f"{json.dumps(cfg)}</script></div>")
     components.html(html, height=hojd)

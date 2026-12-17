@@ -147,10 +147,10 @@ def flik_oversikt(d, g, r, betyg, tab_q):
     valuta = g["valuta"] or ""
     k1, k2 = st.columns([2.2, 1])
     with k1:
-        tv.diagram(d["ticker"], hojd=470)
+        tv.diagram(d["ticker"], hojd=560)
     with k2:
-        stapel(tab_q["pe"] if "pe" in tab_q else pd.Series(dtype=float), "pe", "Q", hojd=150)
-        stapel(tab_q["ps"] if "ps" in tab_q else pd.Series(dtype=float), "ps", "Q", hojd=150)
+        stapel(tab_q["pe"] if "pe" in tab_q else pd.Series(dtype=float), "pe", "Q", hojd=170)
+        stapel(tab_q["ps"] if "ps" in tab_q else pd.Series(dtype=float), "ps", "Q", hojd=170)
     info = d["info"]
     u = r["utdelning"]
     st.markdown(f"<div style='border:1px solid #E2E5EB;border-radius:12px;padding:10px 16px;background:#FFFFFF;font-size:15px;"
