@@ -159,7 +159,7 @@ def flik_fas(f, g):
     kort(f"<div class='pi-h' style='font-size:24px'>Fas {f['fas']}: {f['namn']}</div>"
          f"<div class='pi-txt'>{f['text']}</div>" + steg(B.FASER, f["fas"], BLA))
     st.caption("Tumregler: förlust → fas 1–2; vinst och mer än hälften av vinsten tillbaka till ägarna (eller minskande antal "
-               "aktier) → fas 4; krympande försäljning och vinst → fas 5; annars fas 3. Jämför Dickinson (2011) i fundamentalanalysen.")
+               "aktier) → fas 4; krympande försäljning och vinst → fas 5; annars fas 3.")
 
 
 def flik_vallgrav(vg, ticker):

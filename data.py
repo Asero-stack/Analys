@@ -150,10 +150,30 @@ def hamta(ticker: str) -> dict:
     d["hist"] = _df(lambda: t.history(period="10y", auto_adjust=False))
     d["utdelningar"] = _safe(lambda: t.dividends, pd.Series(dtype=float))
     d["insiders"] = _df(lambda: t.insider_transactions)
-    # 40 rapporter ≈ 10 år, för historiskt P/E i vyn "Billig eller dyr?"
+    # 40 rapporter ≈ 10 år, för historiskt P/E i Aktieanalys
     d["rapportdatum"] = _df(lambda: t.get_earnings_dates(limit=40))
     d["eps_trend"] = _df(lambda: t.eps_trend)
     d["nyheter"] = _safe(lambda: t.news, []) or []
     d["eps_prognos"] = _df(lambda: t.earnings_estimate)
     d["oms_prognos"] = _df(lambda: t.revenue_estimate)
+    d["analytiker"] = _safe(lambda: dict(t.analyst_price_targets or {}), {}) or {}
+    d["rekommendationer"] = _df(lambda: t.recommendations)
+
+    # Amerikanska bolag: lång rapporthistorik från SEC (Yahoo har bara ca 5 kvartal och 4 år)
+    d["sec"] = False
+    if ar_usa(ticker, d["info"]):
+        import sec
+        s = sec.hamta(ticker)
+        if s:
+            for k in ("iq", "ia", "bq", "ba", "cq", "ca"):
+                d[k] = sec.sla_ihop(d[k], s.get(k))
+            d["sec"] = True
     return d
+
+
+def ar_usa(ticker: str, info: dict | None = None) -> bool:
+    t = ticker.upper()
+    if "." in t or t.startswith("^") or "=" in t or t.endswith("-USD"):
+        return False
+    land = (info or {}).get("country")
+    return land in (None, "", "United States") and (info or {}).get("quoteType", "EQUITY") == "EQUITY"

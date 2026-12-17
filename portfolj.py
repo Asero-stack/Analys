@@ -199,7 +199,7 @@ def tips(df_tab, rk, utd_ar, total, bas):
                   "Fundera på om det passar din risknivå."))
     if total and utd_ar / total < 0.01 and len(ok):
         t.append(("Utdelning", "Portföljen ger under 1 % i utdelning per år. Det är inget problem om bolagen återinvesterar "
-                  "eller köper tillbaka aktier – se total aktieägaravkastning i fundamentalanalysen."))
+                  "eller köper tillbaka aktier – se Aktieanalys → Utdelning."))
     forlust = ok[(ok["Vinst %"].notna()) & (ok["Vinst %"] < -0.25)] if "Vinst %" in ok else ok.iloc[0:0]
     for _, r in forlust.iterrows():
         t.append(("Förlust", f"{r['Ticker']} ligger {_p(r['Vinst %'])} back. Pröva aktien mot checklistan igen: skulle du köpa "

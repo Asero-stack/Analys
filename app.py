@@ -1,4 +1,4 @@
-"""Fundamental analys – eget verktyg.
+"""ProInvesting – eget analysverktyg.
 
 Starta med:  streamlit run app.py
 """
@@ -9,14 +9,16 @@ import streamlit as st
 
 import data
 import fundamenta as F
-import vy_bedomning
+import vy_bolag
+import betyg
 import vy_teknisk
 import vy_screening
 import vy_portfolj
 import vy_backtest
+import vy_drivkrafter
 import sokruta
 
-st.set_page_config(page_title="Fundamental analys", layout="wide")
+st.set_page_config(page_title="ProInvesting – analys", layout="wide")
 
 # ---------- Formatering ----------
 
@@ -43,29 +45,6 @@ def big(x, valuta=""):
     return s.replace("-", "−") + (f" {valuta}" if valuta else "")
 
 
-FARG = {"Mycket bra": "#0F766E", "Bra": "#0F766E", "OK": "#A16207", "Rimlig": "#A16207",
-        "Svag": "#C2410C", "Dyr": "#C2410C", "Billig": "#0F766E", "Saknas": "#5B6577", "Info": "#4A5568"}
-
-
-def chip(text):
-    c = FARG.get(text, "#4A5568")
-    return (f"<span style='padding:3px 10px;border-radius:999px;border:1px solid {c};color:{c};"
-            f"font-size:13px;font-weight:600'>{text}</span>")
-
-
-def avsnitt(nr, titel, betyg, rader, notis=None, forskning=None):
-    with st.container(border=True):
-        c1, c2 = st.columns([4, 1])
-        c1.markdown(f"#### {nr}. {titel}")
-        if betyg:
-            c2.markdown(f"<div style='text-align:right;padding-top:10px'>{chip(betyg)}</div>", unsafe_allow_html=True)
-        st.dataframe(pd.DataFrame(rader, columns=["Nyckeltal", "Värde"]), hide_index=True, width="stretch")
-        if notis:
-            st.caption(notis)
-        if forskning:
-            st.caption(f"Forskning: {forskning}")
-
-
 # ---------- Sidopanel ----------
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -78,13 +57,18 @@ def sok(fras):
     return data.sok(fras)
 
 
-LAGEN = ["Aktieanalys", "Screening / filter", "Portfölj", "Backtest"]
-_start = {"screening": 1, "portfolj": 2, "backtest": 3}.get(st.query_params.get("vy", ""), 0)
+LAGEN = ["Aktieanalys", "Screening", "Portfölj", "Backtest", "Drivkrafter"]
+_start = {"screening": 1, "portfolj": 2, "backtest": 3, "drivkrafter": 4}.get(st.query_params.get("vy", ""), 0)
 with st.sidebar:
     lage = st.radio("Vad vill du göra?", LAGEN, index=_start)
-if lage == "Screening / filter":
+if lage == "Screening":
     vy_screening.visa()
     st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
+               "Utbildning och analysverktyg, inte finansiell rådgivning.")
+    st.stop()
+if lage == "Drivkrafter":
+    vy_drivkrafter.visa()
+    st.caption("Data från Yahoo Finance och FRED – gratis, för eget bruk, utan garanti för korrekthet. "
                "Utbildning och analysverktyg, inte finansiell rådgivning.")
     st.stop()
 if lage == "Backtest":
@@ -96,7 +80,7 @@ if lage == "Portfölj":
     st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
                "Utbildning och analysverktyg, inte finansiell rådgivning.")
     st.stop()
-if st.query_params.get("vy") in ("portfolj", "backtest", "screening"):
+if st.query_params.get("vy") in ("portfolj", "backtest", "screening", "drivkrafter"):
     st.query_params.pop("vy", None)
 
 with st.sidebar:
@@ -123,8 +107,6 @@ with st.sidebar:
         scen = tuple(float(x) / 100 for x in scen_txt.replace(";", ",").split(",") if x.strip())
     except ValueError:
         scen = (0.04, 0.07, 0.10)
-    peers_txt = st.text_input("Jämförelsebolag (tickers, kommaseparerade)", "",
-                              help="T.ex. MSFT, GOOGL för Apple eller ATCO-A.ST, SAND.ST för Volvo")
 
 if not ticker:
     st.info("Sök efter en aktie i panelen till vänster.")
@@ -155,208 +137,29 @@ dagar = (pd.Timestamp.now() - pd.Timestamp(g["senaste_rapport"])).days if g["sen
 if dagar is not None and dagar > 120:
     st.warning(f"Senaste rapporten är {dagar} dagar gammal. En ny rapport kan ha släppts som Yahoo ännu inte lagt in.")
 
-VYER = ["Fundamental analys", "Teknisk analys", "Billig eller dyr?"]
-start_vy = {"teknisk": 1, "vardering": 2}.get(st.query_params.get("vy", ""), 0)
-vy = st.radio("Vy", VYER, index=start_vy, horizontal=True, label_visibility="collapsed")
+VYER = vy_bolag.FLIKAR + ["Teknisk analys"]
+_vy_start = {"oversikt": 0, "lonsamhet": 1, "vardering": 6, "fairvalue": 6, "tillvaxt": 3, "finansiell": 4,
+             "utdelning": 5, "teknisk": 7}.get(st.query_params.get("vy", ""), 0)
+vy = st.radio("Vy", VYER, index=_vy_start, horizontal=True, label_visibility="collapsed", key="aktie_vy")
 if vy == "Teknisk analys":
     vy_teknisk.visa(d, g, r)
     st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
                "Utbildning och analysverktyg, inte finansiell rådgivning.")
     st.stop()
-if vy == "Billig eller dyr?":
-    vy_bedomning.visa(d, g, r)
-    st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
-               "Utbildning och analysverktyg, inte finansiell rådgivning.")
-    st.stop()
 
-b = r["betyg"]
-fas_nu = r["fas"][0]["fas"] if r["fas"] else "saknas"
-c1, c2, c3 = st.columns(3)
-c1.metric("Bolagets fas", fas_nu, help="Dickinson (2011), utifrån tecknen på de tre kassaflödena")
-c2.metric("Värdering", r["billig_dyr"]["omdome"] or "saknas")
-c3.metric("Kvalitet (Piotroski)", f"{r['piotroski']['poang']} / {r['piotroski']['mojliga']}")
+frek_namn, ar = "Kvartal", 3
+if vy not in ("Översikt", "Fair value"):
+    c1, c2, _ = st.columns([2, 1, 2])
+    frek_namn = c1.radio("Period", list(vy_bolag.FREKVENS), horizontal=True, key="aktie_frek", label_visibility="collapsed")
+    ar = c2.selectbox("Historik", [3, 5, 10], format_func=lambda x: f"{x} år", key="aktie_ar", label_visibility="collapsed")
 
-st.markdown(" ".join(f"{n}: {chip(b[k])}" for n, k in [
-    ("Tillväxt", "tillvaxt"), ("Lönsamhet", "lonsamhet"), ("Skulder", "skulder"),
-    ("Kassaflöde", "kassaflode"), ("Kapitalallokering", "kapital"), ("Värdering", "vardering"),
-    ("Kvalitet", "kvalitet")]), unsafe_allow_html=True)
 
-if not d["hist"].empty:
-    st.line_chart(d["hist"]["Close"].iloc[-756:], height=220)
+@st.cache_data(ttl=3600, show_spinner=False)
+def index_kurs(kod):
+    h = data.kurs_historik(kod)
+    return h["Close"] if not h.empty else pd.Series(dtype=float)
 
-# ---------- Avsnitt 1–12 ----------
 
-t, l, s, k, kap, u, val = (r[x] for x in ["tillvaxt", "lonsamhet", "skulder", "kassaflode", "kapital", "utdelning", "vardering"])
-fv, ins, rk = r["forvantningar"], r["insiders"], r["risk"]
-
-v1, v2 = st.columns(2)
-with v1:
-    avsnitt(1, "Bolagsöversikt", "Info", [
-        ("Sektor / bransch", f"{info.get('sector', 'saknas')} / {info.get('industry', 'saknas')}"),
-        ("Land", info.get("country", "saknas")),
-        ("Börsvärde", big(g["mcap"], g["valuta"] or "")),
-        ("Antal aktier", big(g["aktier"])),
-        ("Anställda", num(info.get("fullTimeEmployees"), 0)),
-    ])
-with v2:
-    lang = t["rev"]["max_ar"]
-    avsnitt(2, "Tillväxt", b["tillvaxt"], [
-        (f"Omsättning 1 / 3 / {lang} år", f"{pct(t['rev']['1'], sign=True)} / {pct(t['rev']['3'], sign=True)} / {pct(t['rev']['lang'], sign=True)}"),
-        (f"Rörelseresultat 1 / 3 / {lang} år", f"{pct(t['ebit']['1'], sign=True)} / {pct(t['ebit']['3'], sign=True)} / {pct(t['ebit']['lang'], sign=True)}"),
-        (f"Vinst per aktie 1 / 3 / {lang} år", f"{pct(t['eps']['1'], sign=True)} / {pct(t['eps']['3'], sign=True)} / {pct(t['eps']['lang'], sign=True)}"),
-    ], notis=f"Yahoo ger normalt bara {lang + 1} årsrapporter, därför är längsta perioden {lang} år.")
-
-v1, v2 = st.columns(2)
-with v1:
-    avsnitt(3, "Lönsamhet", b["lonsamhet"], [
-        ("Bruttomarginal", pct(l["brutto"])), ("Rörelsemarginal", pct(l["rorelse"])),
-        ("Nettomarginal", pct(l["netto"])), ("ROE", pct(l["roe"], 0)),
-        ("ROIC", "ej meningsfullt (negativt kapital)" if l["ic_negativt"] else pct(l["roic"], 0)),
-        ("Bruttolönsamhet (bruttovinst / tillgångar)", pct(l["bruttolons"])),
-    ], notis="Mycket hög ROE/ROIC beror ofta på litet eget kapital efter återköp.", forskning="Novy-Marx (2013)")
-with v2:
-    avsnitt(4, "Skulder och finansiell styrka", b["skulder"], [
-        ("Nettoskuld / EBITDA", num(s["nd_ebitda"], 2) + (" (nettokassa)" if (s["nd_ebitda"] or 0) < 0 else "")),
-        ("Soliditet", pct(s["soliditet"])), ("Skuldsättningsgrad", num(s["de"], 2)),
-        ("Räntetäckningsgrad", num(s["rantetackning"], 1)), ("Kassalikviditet", num(s["kassalikviditet"], 2)),
-    ], forskning="Altman (1968)")
-
-v1, v2 = st.columns(2)
-with v1:
-    flagga = (k["lager_g"] is not None and k["forsalj_g"] is not None and k["lager_g"] > k["forsalj_g"] + 0.2)
-    avsnitt(5, "Kassaflöde och rörelsekapital", b["kassaflode"], [
-        ("Kassaflöde från verksamheten", big(k["cfo"], V)), ("Fritt kassaflöde", big(k["fcf"], V)),
-        ("FCF-marginal", pct(k["fcf_marg"])), ("Kassaflöde / nettoresultat", num(k["cfo_ni"], 2)),
-        ("Investeringar / omsättning", pct(k["capex_rev"])),
-        (f"Lager, förändring (försäljning {pct(k['forsalj_g'], 0, True)})", pct(k["lager_g"], 0, True) + (" – FLAGGA" if flagga else "")),
-        ("Kundfordringar, förändring", pct(k["kund_g"], 0, True)),
-    ], notis="Flagga: lagret växer mer än 20 procentenheter snabbare än försäljningen." if flagga else None,
-        forskning="Sloan (1996)")
-with v2:
-    avsnitt(6, "Kapitalallokering", b["kapital"], [
-        ("Förändring i antal aktier", pct(kap["aktier_g"], 1, True)),
-        ("Återköp av aktier", big(kap["aterkop"], V)),
-        ("Tillgångstillväxt", pct(kap["tillg_g"], 1, True)),
-        ("Goodwill och immateriella / tillgångar", pct(kap["immat_andel"])),
-    ], forskning="Pontiff & Woodgate (2008), Cooper, Gulen & Schill (2008)")
-
-v1, v2 = st.columns(2)
-with v1:
-    avsnitt(7, "Utdelning och återköp", "Info", [
-        ("Total aktieägaravkastning", pct(u["agaravk"])),
-        ("Direktavkastning", pct(u["direkt"], 2) + (f" ({num(u['dps'], 2)} {g['valuta'] or ''}/år)" if u["dps"] else "")),
-        ("Utdelningsandel", pct(u["andel"], 0)), ("Utdelningstillväxt 5 år", pct(u["dg5"], 1, True)),
-    ], forskning="Boudoukh m.fl. (2007)")
-with v2:
-    avsnitt(8, "Värdering", b["vardering"], [
-        ("P/E (12 mån)", num(val["pe"])), ("P/E framåt", num(val["pe_fram"])),
-        ("P/S", num(val["ps"])), ("P/B", num(val["pb"])),
-        ("EV/EBIT", num(val["ev_ebit"])), ("EV/EBITDA", num(val["ev_ebitda"])),
-        ("Kassaflödesavkastning (FCF yield)", pct(val["fcf_yield"])),
-    ], forskning="Fama & French (1992), Loughran & Wellman (2011)")
-
-v1, v2 = st.columns(2)
-with v1:
-    avsnitt(9, "Förväntningar", None, [
-        ("Senaste vinstöverraskning", pct(fv["overrask"], 1, True) +
-         (f" ({num(fv['rapport_eps'], 2)} mot {num(fv['est_eps'], 2)})" if fv["rapport_eps"] is not None else "")),
-        ("Prognos vinst per aktie, nästa år", num(fv["eps_fram"], 2)),
-        ("Revidering EPS nästa kvartal, 1 mån", pct(fv["rev_1m"], 1, True)),
-        ("Revidering EPS nästa kvartal, 3 mån", pct(fv["rev_3m"], 1, True)),
-    ], forskning="Bernard & Thomas (1989)")
-with v2:
-    avsnitt(10, "Insiders och ägare", None, [
-        ("Insiderköp / försäljningar, 12 mån", f"{ins['kop'] if ins['kop'] is not None else 'saknas'} / {ins['salj'] if ins['salj'] is not None else 'saknas'}"),
-        ("Insiders ägande", pct(ins["insider_agande"])),
-        ("Blankning, andel av fria aktier", pct(ins["blank_andel"])),
-        ("Blankning, dagar att täcka", num(ins["dagar_tacka"])),
-    ], notis="Insiderdata finns främst för amerikanska bolag. För svenska: se Finansinspektionens insynsregister.",
-        forskning="Lakonishok & Lee (2001), Asquith, Pathak & Ritter (2005)")
-
-v1, v2 = st.columns(2)
-with v1:
-    avsnitt(11, "Risk", None, [
-        ("Beta", num(rk["beta"], 2)), ("Volatilitet, 1 år", pct(rk["vol"])),
-        ("Största nedgång, 1 år", pct(rk["drawdown"])),
-        ("52-veckors intervall", f"{num(rk['lag'], 2)} – {num(rk['hog'], 2)}"),
-    ], notis="Beroende av enskilda produkter och länder kräver årsredovisningen – lägg till manuellt.",
-        forskning="Frazzini & Pedersen (2014)")
-with v2:
-    alt, ben = r["altman"], r["beneish"]
-    avsnitt(12, "Kvalitetspoäng", b["kvalitet"], [
-        ("Piotroski F-score", f"{r['piotroski']['poang']} av {r['piotroski']['mojliga']} möjliga"),
-        ("Altman Z-score", (num(alt["z"], 1) + (" (säker > 2,99)" if alt["z"] else "")) if alt.get("z") else "saknas"),
-        ("Beneish M-score", (num(ben["m"], 2) + (" – VARNING" if ben["m"] > -1.78 else " (låg risk)")) if ben.get("m") is not None else "saknas"),
-        ("Greenblatt: vinstavkastning (EBIT / EV)", pct(val["ebit_ev"])),
-    ], notis=("Altman beräknad utan balanserade vinstmedel. " if alt.get("utan_re") else "") +
-             "Altman är ursprungligen gjord för tillverkande bolag.",
-        forskning="Piotroski (2000), Altman (1968), Beneish (1999), Greenblatt (2005)")
-    with st.expander("Piotroskis nio test"):
-        for namn, ok in r["piotroski"]["tester"]:
-            st.write(("✓ " if ok else "✗ " if ok is False else "– ") + namn)
-
-# ---------- 13. Fas ----------
-
-with st.container(border=True):
-    st.markdown("#### 13. Vilken fas befinner sig bolaget i?")
-    if r["fas"]:
-        st.dataframe(pd.DataFrame([{
-            "År": f["ar"], "Fas": f["fas"],
-            "Verksamheten": big(f["floden"][0], V), "Investeringar": big(f["floden"][1], V),
-            "Finansiering": big(f["floden"][2], V)} for f in r["fas"]]), hide_index=True, width="stretch")
-        st.caption("Läs fasen över flera år: ett enskilt år med avvikande investeringsflöde kan ge fel bild.")
-    else:
-        st.write("Kassaflödesdata saknas.")
-    st.caption("Forskning: Dickinson (2011), Damodaran (2024)")
-
-# ---------- 14. Billig eller dyr ----------
-
-bd = r["billig_dyr"]
-with st.container(border=True):
-    st.markdown(f"#### 14. Är aktien billig eller dyr? {chip(bd['omdome'] or 'Saknas')}", unsafe_allow_html=True)
-    a1, a2, a3 = st.columns(3)
-    with a1:
-        st.markdown("**Mot egen historik**")
-        if bd["pe_snitt"]:
-            st.write(f"P/E {num(val['pe'])} mot snitt {num(bd['pe_snitt'])} vid de senaste {len(r['hist_pe'])} årsboksluten "
-                     f"({pct(bd['mot_historik'], 0, True)}).")
-        else:
-            st.write("saknas")
-    with a2:
-        st.markdown("**Mot jämförelsebolag**")
-        peers = [p.strip().upper() for p in peers_txt.split(",") if p.strip()]
-        if peers:
-            rows = []
-            for p in peers:
-                try:
-                    pr = F.analysera(ladda(p), wacc, tg, scen)
-                    rows.append({"Bolag": p, "P/E": pr["vardering"]["pe"], "EV/EBIT": pr["vardering"]["ev_ebit"],
-                                 "Rörelsemarginal": pr["lonsamhet"]["rorelse"]})
-                except Exception:
-                    rows.append({"Bolag": p, "P/E": None, "EV/EBIT": None, "Rörelsemarginal": None})
-            pdf = pd.DataFrame(rows)
-            st.dataframe(pdf.style.format({"P/E": "{:.1f}", "EV/EBIT": "{:.1f}", "Rörelsemarginal": "{:.1%}"}, na_rep="–"),
-                         hide_index=True, width="stretch")
-            med = pdf["P/E"].dropna().median()
-            if pd.notna(med) and val["pe"]:
-                st.write(f"Median P/E {num(med)} – aktien är {pct(val['pe'] / med - 1, 0, True)} mot den.")
-        else:
-            st.write("Fyll i jämförelsebolag i panelen till vänster.")
-    with a3:
-        st.markdown("**Kassaflödesvärdering**")
-        if bd["dcf"]:
-            for gr, x in bd["dcf"]:
-                st.write(f"{pct(gr, 0)} tillväxt → {num(x, 0)} {V} per aktie")
-            st.write(f"Omvänd DCF: kursen förutsätter **{pct(bd['implicit_g'])}** årlig FCF-tillväxt i 10 år.")
-        else:
-            st.write("Kräver positivt fritt kassaflöde.")
-    if bd["intervall"]:
-        st.info(f"Värdeintervall {num(bd['intervall'][0], 0)}–{num(bd['intervall'][1], 0)} {V} per aktie mot kursen "
-                f"{num(g['pris'], 2)} {g['valuta'] or ''}. Avkastningskrav {pct(wacc)}, evig tillväxt {pct(tg)}.")
-    if bd["omdome"] == "Billig" and r["piotroski"]["poang"] <= 4:
-        st.warning("Möjlig värdefälla: billig aktie med låg kvalitetspoäng (Piotroski 2000).")
-    st.caption("Forskning: Fama & French (1992), Mauboussin & Rappaport (Expectations Investing), Piotroski (2000)")
-    st.caption("Mer detaljerat: välj vyn **Billig eller dyr?** högst upp.")
-
-st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "
-           "Utbildning och analysverktyg, inte finansiell rådgivning.")
+vy_bolag.visa(d, g, r, vy, frek_namn, ar, wacc, tg, index_kurs(betyg.indexkod(d["ticker"])))
+st.caption("Data från Yahoo Finance via yfinance" + (" och SEC EDGAR" if d.get("sec") else "") +
+           " – gratis, för eget bruk, utan garanti för korrekthet. Utbildning och analysverktyg, inte finansiell rådgivning.")
