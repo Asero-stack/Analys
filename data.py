@@ -177,3 +177,28 @@ def ar_usa(ticker: str, info: dict | None = None) -> bool:
         return False
     land = (info or {}).get("country")
     return land in (None, "", "United States") and (info or {}).get("quoteType", "EQUITY") == "EQUITY"
+
+
+def kurser_batch(tickers: tuple, period: str = "3y") -> dict:
+    """Kurser (OHLCV) för många aktier i ett fåtal anrop. Returnerar {ticker: DataFrame}."""
+    ut = {}
+    tickers = list(dict.fromkeys(tickers))
+    for i in range(0, len(tickers), 80):
+        del_ = tickers[i:i + 80]
+        try:
+            df = yf.download(del_, period=period, auto_adjust=True, group_by="ticker", threads=True, progress=False)
+        except Exception:
+            continue
+        if df is None or df.empty:
+            continue
+        for t in del_:
+            try:
+                x = df[t] if isinstance(df.columns, pd.MultiIndex) else df
+                x = x.dropna(subset=["Close"])
+                if len(x) > 50:
+                    idx = pd.DatetimeIndex(x.index)
+                    x.index = (idx.tz_localize(None) if idx.tz is not None else idx).normalize()
+                    ut[t] = x
+            except Exception:
+                pass
+    return ut

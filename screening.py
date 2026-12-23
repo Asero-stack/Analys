@@ -1,4 +1,4 @@
-"""Screening: faktorbetyg, nyckeltal och swingfilter för en lista aktier.
+"""Screening: signaler, faktorbetyg och nyckeltal för en lista aktier.
 
 Allt räknas med samma moduler som Aktieanalys (nyckeltal.py, betyg.py, fundamenta.py, indikatorer.py),
 så att en aktie får samma siffror och betyg i båda vyerna.
@@ -9,6 +9,7 @@ import betyg as BT
 import fundamenta as F
 import indikatorer as I
 import nyckeltal as N
+import signaler as SG
 
 
 def _naiv(df):
@@ -18,7 +19,7 @@ def _naiv(df):
     return df
 
 
-def rad(d: dict, index_kurs=None) -> dict:
+def rad(d: dict, index_kurs=None, sektor_kurs=None, sp500=None) -> dict:
     """En rad i screeningen. d = data.hamta(ticker)."""
     ut = {"ticker": d["ticker"], "ok": False}
     hist = d.get("hist")
@@ -41,42 +42,16 @@ def rad(d: dict, index_kurs=None) -> dict:
         "till_stod": l["till_stod"], "candle_pos": bool(len(cd) and (cd["riktning"] == "Positiv").any()),
         "insiderkop": r["insiders"]["kop"],
     })
+    ut["signaler"] = SG.berakna(d, index_kurs, sektor_kurs, sp500)
+    ut["poang"], ut["n_signaler"] = SG.poang(ut["signaler"])
     return ut
 
 
-SWINGFILTER = {
-    "trend": ("Över SMA 200", "Trendfilter: kursen ligger över 200-dagars medelvärdet."),
-    "stadium2": ("Stadium 2 (uppgång)", "Weinsteins stadium 2: stigande medelvärde och kursen över det."),
-    "ej_rusat": ("Inte rusat", "Kursen ligger högst X % över 50-dagars medelvärdet."),
-    "nara_stod": ("Nära stöd", "Kursen ligger högst X % över närmaste stöd."),
-    "rsi": ("RSI under gräns", "RSI(14) under vald gräns – svacka i trenden."),
-    "candle": ("Positiv candle", "Hammer eller bullish engulfing senaste 5 dagarna."),
-    "insider": ("Insiderköp", "Minst ett insiderköp senaste 12 månaderna (data finns främst för USA)."),
-}
-
-
-def klarar(r: dict, aktiva: dict) -> dict:
-    """Vilka av de aktiva swingfiltren aktien klarar. None = data saknas."""
-    ut = {}
-    for k, gr in aktiva.items():
-        if k == "trend":
-            v = None if r.get("avst200") is None else r["avst200"] > 0
-        elif k == "stadium2":
-            v = None if r.get("stadium") is None else r["stadium"] == 2
-        elif k == "ej_rusat":
-            v = None if r.get("avst50") is None else r["avst50"] <= gr
-        elif k == "nara_stod":
-            v = None if r.get("till_stod") is None else r["till_stod"] <= gr
-        elif k == "rsi":
-            v = None if r.get("rsi") is None else r["rsi"] < gr
-        elif k == "candle":
-            v = r.get("candle_pos")
-        elif k == "insider":
-            v = None if r.get("insiderkop") is None else r["insiderkop"] >= 1
-        else:
-            v = None
-        ut[k] = v
-    return ut
+def klarar_signaler(r: dict, krav: list, min_poang: int | None = None) -> bool:
+    """Alla krävda signaler gröna och signalpoängen minst min_poang."""
+    if any(r["signaler"].get(k, {}).get("status") != 1 for k in krav):
+        return False
+    return min_poang is None or r["poang"] >= min_poang
 
 
 def klarar_betyg(r: dict, minsta: dict) -> bool:
@@ -85,3 +60,22 @@ def klarar_betyg(r: dict, minsta: dict) -> bool:
         if gr and (r["betyg"].get(f) is None or r["betyg"][f] < gr):
             return False
     return True
+
+
+def teknisk_rad(ticker: str, df: pd.DataFrame, index_kurs=None, namn: str = "") -> dict:
+    """Snabb teknisk rad från enbart kurser – används för hela marknaden."""
+    ut = {"ticker": ticker, "namn": namn or ticker, "ok": False}
+    if df is None or len(df) < 260:
+        return ut
+    sig = SG.berakna({"hist": df}, index_kurs)
+    c = df["Close"].dropna()
+    idx = None
+    if index_kurs is not None and len(index_kurs):
+        idx = SG._c(index_kurs)
+    tr, _ = BT.trend(c)
+    rk, _ = BT.risk(c, idx)
+    p, n = SG.poang_for(sig, SG.TEKNISKA)
+    ut.update({"ok": True, "pris": float(c.iloc[-1]), "signaler": sig, "poang": p, "n_signaler": n,
+               "trend": tr, "risk": rk, "rsi": sig["rsi"]["varde"], "m1": SG._avk(c, 21), "m3": SG._avk(c, 63),
+               "macd_over": sig["macd"].get("over"), "macd_korsupp": sig["macd"].get("korsupp")})
+    return ut

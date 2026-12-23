@@ -1,4 +1,4 @@
-"""Vyn Screening: faktorbetyg med kursdiagram, nyckeltalstabell, swingfilter och bevakningslistor."""
+"""Vyn Screening: välj marknad (med trend), screena tekniskt på hela marknaden och fundamentalt på de bästa."""
 import html
 from concurrent.futures import ThreadPoolExecutor
 
@@ -6,24 +6,42 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-import backtest as B
 import betyg as BT
 import data
-import indikatorer as I
+import marknader as M
 import nyckeltal as N
 import screening as S
+import signaler as SG
 import sokruta
 import tv
 
-GRUPPER = {
-    "OMXS30": list(B.OMXS30),
-    "Dagligvaror Sverige": ["ESSITY-B.ST", "AXFO.ST", "AAK.ST", "CLA-B.ST", "SCST.ST", "MSON-B.ST", "DUNI.ST", "HUMBLE.ST"],
-    "Stora USA-bolag": ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "BRK-B", "JPM", "V", "JNJ", "PG", "XOM", "KO", "PEP", "WMT"],
+STANDARDKOLUMNER = ["pe", "ps", "rev_g", "eps_g", "ebit_m", "roe", "roic", "ev_ebit", "nd_ebitda", "direkt"]
+GRON, ROD, GUL, GRA = "#0F766E", "#B42318", "#A16207", "#9AA3B2"
+MAX_FUND = 60
+CSS = """<style>
+.pi-kpi{border:1px solid #E2E5EB;border-radius:14px;padding:12px 14px;background:#FFFFFF;height:100%}
+.pi-kpi .t{font-size:11px;font-weight:700;letter-spacing:.06em;color:#5B6577;text-transform:uppercase}
+.pi-kpi .v{font-size:24px;font-weight:800;color:#0E1726;line-height:1.25}
+.pi-kpi .s{font-size:12px;color:#5B6577}
+.pi-mk{border:1px solid #E2E5EB;border-radius:12px;padding:10px 12px;background:#FFFFFF;margin-bottom:8px}
+.pi-mk.vald{border:2px solid #1F4FE0;box-shadow:0 4px 14px rgba(31,79,224,.15)}
+.pi-mk .n{font-weight:700;font-size:14px;color:#0E1726}
+.pi-mk .b{display:inline-block;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;color:#FFFFFF;margin-top:4px}
+.pi-mk .x{font-size:12px;color:#5B6577;margin-top:3px}
+.pi-banner{border-radius:16px;padding:18px 22px;background:#FFFFFF;border:1px solid #E2E5EB;border-left:8px solid var(--f);margin:6px 0 12px}
+.pi-sig{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:10px;border-left:4px solid var(--f);background:#FAFBFC;margin-bottom:6px}
+.pi-sig .n{font-weight:700;font-size:14px;color:#0E1726}
+.pi-sig .x{font-size:13px;color:#4A5568}
+.pi-grupp{font-size:12px;font-weight:700;letter-spacing:.06em;color:#5B6577;text-transform:uppercase;margin:10px 0 4px}
+</style>"""
+TOLKNING = {
+    "Upptrend": "Marknaden är i upptrend – de flesta aktier får medvind. Följ trenden och köp svackor i starka aktier.",
+    "Nedtrend": "Marknaden är i nedtrend – de flesta aktier faller med index. Var selektiv, minska positionsstorleken eller vänta.",
+    "Sidled": "Marknaden saknar tydlig riktning. Var selektiv och kräv fler gröna signaler innan köp.",
 }
-STANDARDKOLUMNER = ["pe", "ps", "rev", "rev_g", "eps", "eps_g", "ebitda_m", "ebit_m", "pretax_m", "roe", "ev_ebit", "nd_ebitda", "direkt"]
 
 
-def _pct(x, dec=0, sign=False):
+def _pct(x, dec=0, sign=True):
     if x is None or (isinstance(x, float) and np.isnan(x)):
         return "–"
     s = f"{x * 100:.{dec}f} %".replace(".", ",").replace("-", "−")
@@ -34,21 +52,39 @@ def _stj(x):
     return "–" if x is None else f"{BT.stjarnor(x)} {x:.1f}".replace(".", ",")
 
 
+# ---------- Data (cachad) ----------
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def _index(kod):
     h = data.kurs_historik(kod)
     return h["Close"] if not h.empty else pd.Series(dtype=float)
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _marknadsindex(marknad):
+    for kod in M.MARKNADER[marknad]["index"]:
+        s = _index(kod)
+        if s is not None and len(s) > 260:
+            return kod, s
+    return None, pd.Series(dtype=float)
+
+
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
+def _kurser(tickers: tuple):
+    return data.kurser_batch(tickers)
+
+
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _rad(ticker):
+def _fund(ticker):
     try:
-        return S.rad(data.hamta(ticker), _index(BT.indexkod(ticker)))
+        d = data.hamta(ticker)
+        etf = SG.SEKTOR_ETF.get((d.get("info") or {}).get("sector", ""))
+        return S.rad(d, _index(BT.indexkod(ticker)), _index(etf) if etf else None, _index("^GSPC"))
     except Exception:
         return {"ticker": ticker, "ok": False}
 
 
-# ---------- Bevakningslistor (sparas i adressen, som portföljen) ----------
+# ---------- Bevakningslistor ----------
 
 def _las_listor():
     if "bev" not in st.session_state:
@@ -56,8 +92,8 @@ def _las_listor():
         listor = {}
         for del_ in txt.split("|"):
             if "~" in del_:
-                namn, t = del_.split("~", 1)
-                listor[namn] = [x for x in t.split(",") if x]
+                n, t = del_.split("~", 1)
+                listor[n] = [x for x in t.split(",") if x]
         st.session_state["bev"] = listor
     return st.session_state["bev"]
 
@@ -70,251 +106,387 @@ def _spara_listor(listor):
         st.query_params.pop("bl", None)
 
 
-def _makro():
-    with st.container(border=True):
-        st.markdown("#### Läget i ekonomin")
-        k = st.columns([1, 1, 2])
-        tillv = k[0].selectbox("Tillväxt", ["Stigande", "Fallande"], key="makro_t",
-                               help="Din bedömning, t.ex. utifrån BNP, inköpschefsindex (PMI) och arbetslöshet.")
-        infl = k[1].selectbox("Inflation", ["Fallande", "Stigande"], key="makro_i",
-                              help="Din bedömning, t.ex. utifrån KPIF och Riksbankens besked.")
-        namn, farg, text = I.MAKRO[(tillv, infl)]
-        k[2].markdown(f"<div style='border-left:5px solid {farg};padding:6px 12px'><b style='color:{farg};font-size:18px'>"
-                      f"{html.escape(namn)}</b><br><span style='font-size:14px'>{html.escape(text)}</span></div>",
-                      unsafe_allow_html=True)
-        st.caption("Makron anger du själv – det finns ingen pålitlig gratisdata för svensk tillväxt och inflation. "
-                   "Använd läget för att bestämma hur mycket risk du tar, inte vilken aktie du väljer.")
-    return namn
+# ---------- Hjälpdelar ----------
+
+def _segment(label, alternativ, key, default=None):
+    try:
+        v = st.segmented_control(label, alternativ, default=default or alternativ[0], key=key, label_visibility="collapsed")
+        return v or (default or alternativ[0])
+    except Exception:
+        return st.radio(label, alternativ, horizontal=True, key=key + "_r", label_visibility="collapsed")
 
 
-def _valj_aktier(listor):
-    st.markdown("**Vilka aktier?**")
-    if "sc_valda" not in st.session_state:
-        st.session_state["sc_valda"] = list(GRUPPER["OMXS30"])
-    knappar = st.columns(len(GRUPPER) + len(listor) or 1)
-    alla_grupper = {**GRUPPER, **{f"⭐ {n}": t for n, t in listor.items()}}
-    for kol, (namn, lista) in zip(knappar, alla_grupper.items()):
-        if kol.button(namn, width="stretch", key=f"sc_g_{namn}"):
-            st.session_state["sc_valda"] = list(lista)
-            st.session_state.pop("sc_multi", None)
-            st.rerun()
-    valda = st.multiselect("Valda", list(dict.fromkeys(st.session_state["sc_valda"] + sum(GRUPPER.values(), []))),
-                           default=st.session_state["sc_valda"], key="sc_multi", label_visibility="collapsed",
-                           format_func=lambda t: f"{sokruta.flagga(t)} {t}")
-    st.session_state["sc_valda"] = valda
-    n = st.session_state.get("sc_n", 0)
-    ny = sokruta.valj_aktie(f"sc_sok_{n}", "Lägg till aktie")
-    if ny and ny not in valda:
-        st.session_state["sc_valda"] = valda + [ny]
-        st.session_state.pop("sc_multi", None)
-        st.session_state["sc_n"] = n + 1
-        st.rerun()
-    return valda
+def _kpi(kol, titel, varde, under=""):
+    kol.markdown(f"<div class='pi-kpi'><div class='t'>{html.escape(titel)}</div><div class='v'>{html.escape(str(varde))}</div>"
+                 f"<div class='s'>{html.escape(under)}</div></div>", unsafe_allow_html=True)
 
 
-def _filter():
-    with st.expander("Filter: minsta betyg, sektor och börslista", expanded=False):
-        st.caption("Sätt 0 för att inte filtrera på en faktor.")
-        k = st.columns(6)
-        minsta = {f: k[i].number_input(f, 0.0, 5.0, 0.0, 0.5, key=f"sc_min_{f}", help=BT.BESKRIVNING[f])
-                  for i, f in enumerate(BT.FAKTORER)}
-    with st.expander("Swingfilter (teknik och timing)", expanded=False):
-        aktiva = {}
-        f = st.columns(2)
-        with f[0]:
-            if st.checkbox("Över SMA 200 (trend)", False, key="sw_trend"):
-                aktiva["trend"] = True
-            if st.checkbox("Stadium 2 (uppgång)", False, key="sw_st2"):
-                aktiva["stadium2"] = True
-            c = st.columns([2, 1])
-            if c[0].checkbox("Inte rusat: högst … över SMA 50", False, key="sw_rus"):
-                aktiva["ej_rusat"] = c[1].number_input("%", 1, 50, 15, key="sc_r", label_visibility="collapsed") / 100
-        with f[1]:
-            c = st.columns([2, 1])
-            if c[0].checkbox("Nära stöd: högst … över stödet", False, key="sw_stod"):
-                aktiva["nara_stod"] = c[1].number_input("%", 1, 20, 3, key="sc_s", label_visibility="collapsed") / 100
-            c = st.columns([2, 1])
-            if c[0].checkbox("RSI under …", False, key="sw_rsi"):
-                aktiva["rsi"] = c[1].number_input("RSI", 10, 90, 40, key="sc_rsi", label_visibility="collapsed")
-            if st.checkbox("Positiv candle senaste 5 dagarna", False, key="sw_candle"):
-                aktiva["candle"] = True
-            if st.checkbox("Insiderköp senaste 12 mån", False, key="sw_ins",
-                           help="Data finns främst för amerikanska bolag. Svenska: FI:s insynsregister."):
-                aktiva["insider"] = True
-    return minsta, aktiva
+def _namn(r):
+    return f"{sokruta.flagga(r['ticker'])} {r.get('namn') or r['ticker']} ({r['ticker']})"
 
 
-def _hamta_alla(valda):
-    rader = [None] * len(valda)
-    prog = st.progress(0.0, text="Hämtar data …")
+def _pills(label, alternativ, key, help_=None):
+    try:
+        return st.pills(label, alternativ, selection_mode="multi", key=key, help=help_) or []
+    except Exception:
+        return st.multiselect(label, alternativ, key=key + "_m", help=help_)
+
+
+def _signalpanel(sig, nycklar):
+    for g in SG.GRUPPER:
+        k_i_g = [k for k in nycklar if SG.SIGNALER[k][1] == g]
+        if not k_i_g:
+            continue
+        st.markdown(f"<div class='pi-grupp'>{html.escape(g)}</div>", unsafe_allow_html=True)
+        for k in k_i_g:
+            nm, _, forkl, forsk = SG.SIGNALER[k]
+            s = sig.get(k, {"status": None, "text": "Data saknas"})
+            farg = {1: GRON, -1: ROD}.get(s["status"], GRA)
+            st.markdown(f"<div class='pi-sig' style='--f:{farg}' title='{html.escape(forkl + ' Forskning: ' + forsk)}'>"
+                        f"<div>{SG.PRICKAR[s['status']]}</div><div><div class='n'>{html.escape(nm)}</div>"
+                        f"<div class='x'>{html.escape(s['text'])}</div></div></div>", unsafe_allow_html=True)
+
+
+def _valj_rad(df, konf, key):
+    try:
+        ev = st.dataframe(df, hide_index=True, width="stretch", height=min(36 * len(df) + 40, 640), column_config=konf,
+                          on_select="rerun", selection_mode="single-row", key=key)
+        return list(ev.selection.rows) if hasattr(ev, "selection") and isinstance(ev.selection.rows, list) else []
+    except TypeError:
+        st.dataframe(df, hide_index=True, width="stretch", column_config=konf)
+        return []
+
+
+def _bevaka_knapp(ticker, listor, key):
+    with st.popover("⭐ Lägg i bevakningslista"):
+        namn = st.selectbox("Lista", list(listor) + ["Ny lista …"], key=f"bev_val_{key}")
+        if namn == "Ny lista …":
+            namn = st.text_input("Namn på ny lista", key=f"bev_ny_{key}").strip().replace("|", "").replace("~", "")
+        if st.button("Lägg till", key=f"bev_lagg_{key}", disabled=not namn):
+            ny = {k: list(t) for k, t in listor.items()}
+            ny.setdefault(namn, [])
+            if ticker not in ny[namn]:
+                ny[namn].append(ticker)
+            _spara_listor(ny)
+            st.success(f"{ticker} lagd i {namn}. Bokmärk sidan så sparas listan.")
+
+
+# ---------- Marknadsval ----------
+
+def _marknadsoversikt(vald):
+    trender = {}
+    for m in M.MARKNADER:
+        kod, s = _marknadsindex(m)
+        trender[m] = (kod, SG.marknadstrend(s))
+    rader = [list(M.MARKNADER)[:5], list(M.MARKNADER)[5:]]
+    for rad in rader:
+        kol = st.columns(5)
+        for k, m in zip(kol, rad):
+            kod, t = trender[m]
+            info = M.MARKNADER[m]
+            if t:
+                k.markdown(f"<div class='pi-mk {'vald' if m == vald else ''}'><div class='n'>{info['flagga']} {html.escape(m)}</div>"
+                           f"<span class='b' style='background:{t['farg']}'>{t['trend'].upper()}</span>"
+                           f"<div class='x'>{html.escape(info['indexnamn'])} {_pct(t['avst200'], 1)} mot SMA 200 · 3 mån {_pct(t['m3'])}</div></div>",
+                           unsafe_allow_html=True)
+            else:
+                k.markdown(f"<div class='pi-mk {'vald' if m == vald else ''}'><div class='n'>{info['flagga']} {html.escape(m)}</div>"
+                           f"<div class='x'>Indexdata saknas</div></div>", unsafe_allow_html=True)
+    return trender
+
+
+def _banner(marknad, antal, trend_info):
+    kod, t = trend_info if trend_info else (None, None)
+    info = M.MARKNADER.get(marknad, {"flagga": "⭐", "indexnamn": "", "valuta": ""})
+    if t:
+        st.markdown(
+            f"<div class='pi-banner' style='--f:{t['farg']}'>"
+            f"<div style='display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline'>"
+            f"<div style='font-size:26px;font-weight:800;color:#0E1726'>{info['flagga']} {html.escape(marknad)} "
+            f"<span style='font-size:15px;font-weight:600;color:#5B6577'>Large & Mid Cap · {antal} bolag · {html.escape(info['valuta'])}</span></div>"
+            f"<div style='font-size:20px;font-weight:800;color:{t['farg']}'>Marknadstrend: {t['trend'].upper()}</div></div>"
+            f"<div style='font-size:14px;color:#303B4F;margin-top:6px'>{html.escape(info['indexnamn'])} ({html.escape(kod or '')}): "
+            f"{_pct(t['avst200'], 1)} mot SMA 200 · {_pct(t['avst50'], 1)} mot SMA 50 · SMA 200 lutar {_pct(t['lutning'], 1)} · "
+            f"1 mån {_pct(t['m1'], 1)} · 3 mån {_pct(t['m3'], 1)} · 12 mån {_pct(t['m12'], 0)} · RSI {t['rsi']:.0f}</div>"
+            f"<div style='font-size:14px;color:#5B6577;margin-top:4px'>{html.escape(TOLKNING[t['trend']])}</div></div>",
+            unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div class='pi-banner' style='--f:#9AA3B2'><div style='font-size:24px;font-weight:800'>{info['flagga']} "
+                    f"{html.escape(marknad)} <span style='font-size:15px;color:#5B6577'>{antal} bolag</span></div>"
+                    f"<div style='font-size:14px;color:#5B6577'>Blandad lista – marknadstrenden visas per aktie under Teknisk analys "
+                    f"(signalen Marknad).</div></div>", unsafe_allow_html=True)
+
+
+# ---------- Teknisk analys ----------
+
+def _flik_teknisk(rader, listor):
+    vanster, hoger = st.columns([1, 3.3])
+    with vanster:
+        with st.container(border=True):
+            st.markdown("**Tekniska filter**")
+            namn = {SG.SIGNALER[k][0]: k for k in SG.TEKNISKA}
+            krav = [namn[v] for v in _pills("Måste vara gröna", list(namn), "tk_krav", "Bara aktier där alla valda signaler är gröna.")]
+            min_p = st.slider("Minsta teknisk poäng", -10, 10, -10, key="tk_minp", help="Gröna minus röda av de tio tekniska signalerna.")
+            rsi_lo, rsi_hi = st.slider("RSI mellan", 0, 100, (0, 100), key="tk_rsi")
+            macd = st.selectbox("MACD", ["Alla", "Över signallinjen", "Korsat upp senaste 5 dagarna", "Under signallinjen"], key="tk_macd")
+            min_tr = st.number_input("Minsta Trendbetyg", 0.0, 5.0, 0.0, 0.5, key="tk_trend", help=BT.BESKRIVNING["Trend"])
+            min_rk = st.number_input("Minsta Riskbetyg (högre = lägre risk)", 0.0, 5.0, 0.0, 0.5, key="tk_risk", help=BT.BESKRIVNING["Risk"])
+
+    def klarar(r):
+        if any(r["signaler"][k]["status"] != 1 for k in krav):
+            return False
+        if min_p > -10 and r["poang"] < min_p:
+            return False
+        if r["rsi"] is not None and not (rsi_lo <= r["rsi"] <= rsi_hi):
+            return False
+        if macd == "Över signallinjen" and not r["macd_over"]:
+            return False
+        if macd == "Korsat upp senaste 5 dagarna" and not r["macd_korsupp"]:
+            return False
+        if macd == "Under signallinjen" and r["macd_over"] is not False:
+            return False
+        if min_tr and (r["trend"] or 0) < min_tr:
+            return False
+        if min_rk and (r["risk"] or 0) < min_rk:
+            return False
+        return True
+    n_filter = len(krav) + (min_p > -10) + ((rsi_lo, rsi_hi) != (0, 100)) + (macd != "Alla") + bool(min_tr) + bool(min_rk)
+    traffar = [r for r in rader if klarar(r)]
+    st.session_state["tk_traffar"] = [r["ticker"] for r in (traffar if n_filter else rader)]
+    with hoger:
+        k = st.columns(4)
+        _kpi(k[0], "Bolag", len(rader), "med kursdata")
+        _kpi(k[1], "Klarar filtren", len(traffar) if n_filter else "–", f"{n_filter} filter aktiva" if n_filter else "Inga filter valda")
+        bredd = np.mean([1 if (r["signaler"]["sma"]["varde"] or 0) > 0 else 0 for r in rader]) if rader else 0
+        _kpi(k[2], "Marknadsbredd", _pct(bredd, 0, False), "andel aktier över SMA 200")
+        _kpi(k[3], "Snitt teknisk poäng", f"{np.mean([r['poang'] for r in rader]):+.1f}".replace(".", ","), "av max +10")
+        st.write("")
+        c1, c2 = st.columns([1.4, 1])
+        sortera = c1.selectbox("Sortera", ["Teknisk poäng", "Trendbetyg", "RSI (lägst först)", "1 mån", "3 mån"], key="tk_sort",
+                               label_visibility="collapsed")
+        bara = c2.toggle("Bara träffar", value=bool(n_filter), key="tk_bara", disabled=not n_filter)
+        visa = traffar if (n_filter and bara) else rader
+        if not visa:
+            st.info("Ingen aktie klarar alla filter. Sänk ett krav – eller vänta: ibland är det klokt att inte köpa.")
+            return
+        nyckel = {"Teknisk poäng": lambda r: -r["poang"], "Trendbetyg": lambda r: -(r["trend"] or 0),
+                  "RSI (lägst först)": lambda r: r["rsi"] if r["rsi"] is not None else 999,
+                  "1 mån": lambda r: -(r["m1"] or -9), "3 mån": lambda r: -(r["m3"] or -9)}[sortera]
+        visa = sorted(visa, key=nyckel)
+        df = pd.DataFrame([{"Namn": _namn(r), "Kurs": r["pris"], "1 mån": (r["m1"] or 0) * 100, "3 mån": (r["m3"] or 0) * 100,
+                            "Poäng": r["poang"], "Trendbetyg": _stj(r["trend"]), "RSI": r["rsi"],
+                            "MACD": ("↑ korsat upp" if r["macd_korsupp"] else "över" if r["macd_over"] else "under" if r["macd_over"] is False else "–"),
+                            **{SG.SIGNALER[k][0]: SG.PRICKAR[r["signaler"][k]["status"]] for k in SG.TEKNISKA}} for r in visa])
+        konf = {"Kurs": st.column_config.NumberColumn(format="%.2f"), "1 mån": st.column_config.NumberColumn(format="%+.1f %%"),
+                "3 mån": st.column_config.NumberColumn(format="%+.1f %%"),
+                "Poäng": st.column_config.ProgressColumn("Teknisk poäng", min_value=-10, max_value=10, format="%d"),
+                "RSI": st.column_config.NumberColumn(format="%.0f"),
+                "Trendbetyg": st.column_config.TextColumn(help=BT.BESKRIVNING["Trend"])}
+        konf.update({SG.SIGNALER[k][0]: st.column_config.TextColumn(help=SG.SIGNALER[k][2], width="small") for k in SG.TEKNISKA})
+        val = _valj_rad(df, konf, "tk_tab")
+        st.caption("🟢 grön · ⚪ neutral · 🔴 röd · ▫️ saknas. Håll muspekaren över en kolumnrubrik för förklaringen. Klicka på en rad för diagrammet.")
+    r = visa[val[0]] if val else visa[0]
+    st.divider()
+    st.markdown(f"### {html.escape(r['namn'])} <span style='font-size:16px;color:#5B6577'>({r['ticker']}) · teknisk poäng "
+                f"{r['poang']:+d} av {r['n_signaler']}</span>", unsafe_allow_html=True)
+    v, h = st.columns([1.6, 1])
+    with v:
+        tv.diagram(r["ticker"], hojd=560)
+        c = st.columns(2)
+        c[0].link_button("Öppna i Aktieanalys", f"?ticker={r['ticker']}&vy=teknisk")
+        with c[1]:
+            _bevaka_knapp(r["ticker"], listor, "tk")
+    with h:
+        _signalpanel(r["signaler"], SG.TEKNISKA)
+
+
+# ---------- Fundamenta ----------
+
+def _hamta_fund(tickers):
+    rader = [None] * len(tickers)
+    prog = st.progress(0.0, text="Hämtar fundamenta …")
     try:
         from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
         ctx = get_script_run_ctx()
     except Exception:
         ctx = add_script_run_ctx = None
-
-    def jobb(i_t):
-        i, t = i_t
-        return i, _rad(t)
     with ThreadPoolExecutor(max_workers=4, initializer=(lambda: add_script_run_ctx(None, ctx)) if ctx else None) as ex:
-        klara = 0
-        for i, r in ex.map(jobb, enumerate(valda)):
+        for klara, (i, r) in enumerate(ex.map(lambda it: (it[0], _fund(it[1])), enumerate(tickers)), start=1):
             rader[i] = r
-            klara += 1
-            prog.progress(klara / len(valda), text=f"Hämtar {valda[i]} … ({klara} av {len(valda)})")
+            prog.progress(klara / len(tickers), text=f"Hämtar {tickers[i]} … ({klara} av {len(tickers)})")
     prog.empty()
     return rader
 
 
-def visa():
-    st.title("Screening")
-    st.caption("Faktorbetyg, nyckeltal och swingfilter för en hel lista aktier. Klicka på en rad för att se kursdiagrammet.")
-    regim = _makro()
-    listor = _las_listor()
-    valda = _valj_aktier(listor)
-    minsta, aktiva = _filter()
-    if not valda:
-        st.info("Välj minst en aktie.")
+def _flik_fundamenta(tek_rader, listor):
+    traffar = st.session_state.get("tk_traffar") or [r["ticker"] for r in tek_rader]
+    poang = {r["ticker"]: r["poang"] for r in tek_rader}
+    c1, c2 = st.columns([2, 1])
+    kalla = c1.radio("Vilka bolag?", [f"Träffar från Teknisk analys ({len(traffar)})", "De bästa på teknisk poäng"],
+                     horizontal=True, key="fu_kalla", label_visibility="collapsed")
+    lista = traffar if kalla.startswith("Träffar") else [r["ticker"] for r in sorted(tek_rader, key=lambda r: -r["poang"])]
+    lista = sorted(lista, key=lambda t: -poang.get(t, -99))[:MAX_FUND]
+    if c2.button(f"📊 Hämta fundamenta ({len(lista)} bolag)", type="primary", width="stretch"):
+        st.session_state["fu_kor"] = tuple(lista)
+    st.caption(f"Fundamenta hämtas bolag för bolag (cirka 2–4 sekunder styck, sedan sparat i 6 timmar). Högst {MAX_FUND} åt gången – "
+               "de med högst teknisk poäng väljs först.")
+    if not st.session_state.get("fu_kor"):
+        st.info("Klicka på Hämta fundamenta.")
         return
-    if st.button("Kör screening", type="primary"):
-        st.session_state["sc_kor"] = tuple(valda)
-    if st.session_state.get("sc_kor") != tuple(valda):
-        st.info("Klicka på Kör screening. Första gången tar det 1–2 minuter för 30 bolag – sedan sparas datan i 6 timmar.")
+    rader = [r for r in _hamta_fund(list(st.session_state["fu_kor"])) if r and r.get("ok")]
+    namnkarta = {r["ticker"]: r["namn"] for r in tek_rader}
+    for r in rader:
+        r["namn"] = r.get("namn") or namnkarta.get(r["ticker"], r["ticker"])
+    if not rader:
+        st.warning("Ingen fundamental data hittades.")
         return
-
-    rader = _hamta_alla(valda)
-    ok = [r for r in rader if r and r.get("ok")]
-    saknas = [r["ticker"] for r in rader if r and not r.get("ok")]
-    if saknas:
-        st.warning("Ingen data för: " + ", ".join(saknas))
-    if not ok:
-        return
-
-    sektorer = sorted({r["sektor"] for r in ok})
-    k = st.columns(2)
-    val_sekt = k[0].multiselect("Sektor", sektorer, default=sektorer, key="sc_sektor")
-    val_lista = k[1].multiselect("Börslista", ["Large Cap", "Mid Cap", "Small Cap", "–"],
-                                 default=["Large Cap", "Mid Cap", "Small Cap", "–"], key="sc_lista",
-                                 help="Uppskattad från börsvärdet: Large Cap ≥ 1 mdr EUR, Mid Cap ≥ 150 mn EUR.")
-    ok = [r for r in ok if r["sektor"] in val_sekt and r["borslista"] in val_lista]
-    for r in ok:
-        sw = S.klarar(r, aktiva)
-        r["_sw"] = sw
-        r["_alla"] = S.klarar_betyg(r, minsta) and all(v for v in sw.values())
-    alla = [r for r in ok if r["_alla"]]
-    n_filter = sum(1 for v in minsta.values() if v) + len(aktiva)
-    farg = "#0F766E" if alla else "#A16207"
-    rubrik = (f"{len(alla)} av {len(ok)} bolag klarar alla {n_filter} filter" if n_filter else f"{len(ok)} bolag – inga filter valda")
-    namnlista = ", ".join(r["ticker"] for r in alla) if (n_filter and alla) else (
-        "Inget bolag klarar alla filter – prova att sänka något, eller vänta: det kan vara ett läge där det är klokt att inte köpa."
-        if n_filter else "Sätt minsta betyg eller swingfilter ovan för att sålla.")
-    st.markdown(f"<div style='border:1px solid {farg};border-radius:16px;padding:16px 22px;margin:10px 0;background:#FFFFFF'>"
-                f"<div style='font-size:22px;font-weight:800;color:#0E1726'>{html.escape(rubrik)}</div>"
-                f"<div style='font-size:15px;color:#303B4F;margin-top:4px'>{html.escape(namnlista)}</div>"
-                f"<div style='font-size:13px;color:#5B6577;margin-top:6px'>Makroläge: {html.escape(regim)}</div></div>",
+    vanster, hoger = st.columns([1, 3.3])
+    with vanster:
+        with st.container(border=True):
+            st.markdown("**Fundamentala filter**")
+            minsta = {}
+            kk = st.columns(2)
+            for i, f in enumerate(["Vinst", "Kvalitet", "Värdering", "Fundamenta"]):
+                minsta[f] = kk[i % 2].number_input(f, 0.0, 5.0, 0.0, 0.5, key=f"fu_min_{f}", help=BT.BESKRIVNING[f])
+            namn = {SG.SIGNALER[k][0]: k for k in SG.FUNDAMENTALA}
+            krav = [namn[v] for v in _pills("Måste vara gröna", list(namn), "fu_krav")]
+            sektorer = sorted({r["sektor"] for r in rader})
+            val_sekt = st.multiselect("Sektor", sektorer, default=sektorer, key="fu_sektor")
+            val_lista = st.multiselect("Börslista", ["Large Cap", "Mid Cap", "Small Cap", "–"], default=["Large Cap", "Mid Cap", "–"],
+                                       key="fu_lista", help="Uppskattad från börsvärdet: Large Cap ≥ 1 mdr EUR, Mid Cap ≥ 150 mn EUR. "
+                                                            "Small Cap är bortvalt från start.")
+    urval = [r for r in rader if r["sektor"] in val_sekt and r["borslista"] in val_lista]
+    n_filter = sum(1 for x in minsta.values() if x) + len(krav)
+    tr = [r for r in urval if S.klarar_betyg(r, minsta) and all(r["signaler"][k]["status"] == 1 for k in krav)]
+    with hoger:
+        k = st.columns(4)
+        _kpi(k[0], "Bolag", len(urval), f"{len(rader)} hämtade")
+        _kpi(k[1], "Klarar filtren", len(tr) if n_filter else "–", f"{n_filter} filter aktiva" if n_filter else "Inga filter valda")
+        snitt = lambda f: np.mean([r["betyg"][f] for r in urval if r["betyg"][f] is not None] or [0])
+        _kpi(k[2], "Snitt Fundamenta", f"{snitt('Fundamenta'):.1f}".replace(".", ","), "av 5")
+        _kpi(k[3], "Snitt Värdering", f"{snitt('Värdering'):.1f}".replace(".", ","), "av 5 (högre = billigare)")
+        st.write("")
+        c1, c2, c3 = st.columns([1.6, 1.3, 1])
+        with c1:
+            vy = _segment("Visa", ["Betyg och signaler", "Nyckeltal"], "fu_vy")
+        sortera = c2.selectbox("Sortera", ["Fundamenta", "Vinst", "Kvalitet", "Värdering", "Risk"], key="fu_sort", label_visibility="collapsed")
+        bara = c3.toggle("Bara träffar", value=bool(n_filter), key="fu_bara", disabled=not n_filter)
+        visa = tr if (n_filter and bara) else urval
+        if not visa:
+            st.info("Inget bolag klarar alla filter.")
+            return
+        visa = sorted(visa, key=lambda r: -(r["betyg"].get(sortera) or 0))
+        if vy == "Betyg och signaler":
+            df = pd.DataFrame([{"Namn": _namn(r), "Sektor": r["sektor"], "Börslista": r["borslista"],
+                                **{f: _stj(r["betyg"][f]) for f in ["Vinst", "Kvalitet", "Värdering", "Risk", "Fundamenta"]},
+                                **{SG.SIGNALER[k][0]: SG.PRICKAR[r["signaler"][k]["status"]] for k in SG.FUNDAMENTALA}} for r in visa])
+            konf = {f: st.column_config.TextColumn(help=BT.BESKRIVNING[f]) for f in BT.FAKTORER if f != "Trend"}
+            konf.update({SG.SIGNALER[k][0]: st.column_config.TextColumn(help=SG.SIGNALER[k][2], width="small") for k in SG.FUNDAMENTALA})
+        else:
+            valda = st.multiselect("Kolumner", list(N.MATT), default=STANDARDKOLUMNER, format_func=lambda x: N.MATT[x][0], key="fu_kol")
+            rad = []
+            for r in visa:
+                x = {"Namn": _namn(r)}
+                for kk_ in valda:
+                    v_ = r["nyckeltal"].get(kk_)
+                    typ = N.MATT[kk_][2]
+                    x[N.MATT[kk_][0]] = None if v_ is None else (v_ * 100 if typ == "pct" else v_ / 1e6 if typ == "belopp" else v_)
+                rad.append(x)
+            df = pd.DataFrame(rad)
+            konf = {N.MATT[kk_][0]: st.column_config.NumberColumn(N.MATT[kk_][0], help=N.MATT[kk_][4],
+                    format="%.1f %%" if N.MATT[kk_][2] == "pct" else "%.0f mn" if N.MATT[kk_][2] == "belopp" else "%.2f") for kk_ in valda}
+        val = _valj_rad(df, konf, f"fu_tab_{vy}")
+        st.caption("★ = betyg 1–5. Risk: högre = lägre risk. Nyckeltal: senaste 12 månader, värderingstal på dagens kurs.")
+    r = visa[val[0]] if val else visa[0]
+    st.divider()
+    st.markdown(f"### {html.escape(r['namn'])} <span style='font-size:16px;color:#5B6577'>({r['ticker']}) · {html.escape(r['sektor'])} · "
+                f"{html.escape(r['borslista'])}</span>", unsafe_allow_html=True)
+    st.markdown(" ".join(f"<span style='display:inline-block;margin:0 8px 6px 0;padding:5px 10px;border-radius:999px;background:#FFF7E8;"
+                         f"border:1px solid #F3D99B;font-size:13px'><b>{f}</b> <span style='color:#E8A33D'>{BT.stjarnor(r['betyg'][f])}</span> "
+                         f"{'' if r['betyg'][f] is None else str(r['betyg'][f]).replace('.', ',')}</span>" for f in BT.FAKTORER),
                 unsafe_allow_html=True)
-    visa_rader = alla if (n_filter and st.toggle("Visa bara bolag som klarar alla filter", value=bool(alla), key="sc_bara")) else ok
-    if not visa_rader:
-        return
-
-    f1, f2, f3 = st.tabs(["Faktorbetyg", "Nyckeltal", "Swingfilter"])
-    with f1:
-        _flik_betyg(visa_rader, listor)
-    with f2:
-        _flik_nyckeltal(visa_rader)
-    with f3:
-        _flik_swing(visa_rader, aktiva)
-
-
-def _flik_betyg(rader, listor):
-    sortera = st.selectbox("Sortera efter", ["Fundamenta", "Trend", "Vinst", "Kvalitet", "Värdering", "Risk"], key="sc_sort")
-    rader = sorted(rader, key=lambda r: -(r["betyg"].get(sortera) or 0))
-    df = pd.DataFrame([{"Namn": f"{sokruta.flagga(r['ticker'])} {r['namn']} ({r['ticker']})",
-                        "Trendbetyg": _stj(r["betyg"]["Trend"]), "Vinst": _stj(r["betyg"]["Vinst"]),
-                        "Kvalitet": _stj(r["betyg"]["Kvalitet"]), "Värdering": _stj(r["betyg"]["Värdering"]),
-                        "Risk": _stj(r["betyg"]["Risk"]), "Fundamenta": _stj(r["betyg"]["Fundamenta"]),
-                        "Sektor": r["sektor"]} for r in rader])
-    v, h = st.columns([1.35, 1])
+    v, h = st.columns([1.2, 1])
     with v:
-        konf = {f: st.column_config.TextColumn(f, help=BT.BESKRIVNING.get(f if f != "Trendbetyg" else "Trend"))
-                for f in ["Trendbetyg", "Vinst", "Kvalitet", "Värdering", "Risk", "Fundamenta"]}
-        try:
-            ev = st.dataframe(df, hide_index=True, width="stretch", height=min(38 * len(df) + 40, 720), column_config=konf,
-                              on_select="rerun", selection_mode="single-row", key="sc_tabell")
-            valda = list(ev.selection.rows) if hasattr(ev, "selection") and isinstance(ev.selection.rows, list) else []
-        except TypeError:
-            st.dataframe(df, hide_index=True, width="stretch", column_config=konf)
-            valda = []
-        st.caption("★ = betyg 1–5 avrundat, siffran visar decimalen. Risk: högre = lägre risk. "
-                   "Klicka på en rad för diagrammet. Öppna aktien i Aktieanalys för hela genomgången.")
-    vald = rader[valda[0]] if valda else rader[0]
+        nt = r["nyckeltal"]
+        nyck = ["pe", "ev_ebit", "ps", "roic", "ebit_m", "rev_g", "eps_g", "nd_ebitda", "direkt"]
+        st.dataframe(pd.DataFrame([{"Nyckeltal": N.MATT[x][0], "Värde": "–" if nt.get(x) is None else
+                                    (_pct(nt[x], 1, False) if N.MATT[x][2] == "pct" else f"{nt[x]:.1f}".replace(".", ","))} for x in nyck]),
+                     hide_index=True, width="stretch")
+        c = st.columns(3)
+        c[0].link_button("Aktieanalys", f"?ticker={r['ticker']}")
+        c[1].link_button("Fair value", f"?ticker={r['ticker']}&vy=fairvalue")
+        with c[2]:
+            _bevaka_knapp(r["ticker"], listor, "fu")
     with h:
-        st.markdown(f"**{html.escape(vald['namn'])}** ({vald['ticker']})")
-        tv.diagram(vald["ticker"], hojd=520)
-        c = st.columns(2)
-        c[0].link_button("Öppna i Aktieanalys", f"?ticker={vald['ticker']}")
-        with c[1].popover("⭐ Lägg i bevakningslista"):
-            namn = st.selectbox("Lista", list(listor) + ["Ny lista …"], key="bev_val")
-            if namn == "Ny lista …":
-                namn = st.text_input("Namn på ny lista", key="bev_ny").strip().replace("|", "").replace("~", "")
-            if st.button("Lägg till", key="bev_lagg", disabled=not namn):
-                ny = dict(listor)
-                ny.setdefault(namn, [])
-                if vald["ticker"] not in ny[namn]:
-                    ny[namn].append(vald["ticker"])
-                _spara_listor(ny)
-                st.success(f"{vald['ticker']} lagd i {namn}. Bokmärk sidan så sparas listan.")
+        _signalpanel(r["signaler"], SG.FUNDAMENTALA)
+
+
+# ---------- Huvudvyn ----------
+
+def visa():
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown("<div style='font-size:34px;font-weight:800;color:#0E1726'>Screening</div>"
+                "<div style='color:#5B6577;margin-bottom:10px'>Välj marknad – se dess trend – screena tekniskt på hela marknaden och "
+                "fundamentalt på de bästa.</div>", unsafe_allow_html=True)
+    listor = _las_listor()
+    alternativ = [f"{m['flagga']} {n}" for n, m in M.MARKNADER.items()] + (["⭐ Bevakningslista"] if listor else [])
+    val = _segment("Marknad", alternativ, "sc_marknad", default=st.session_state.get("sc_marknad_senast", alternativ[0]))
+    st.session_state["sc_marknad_senast"] = val
+    if val == "⭐ Bevakningslista":
+        lnamn = st.selectbox("Lista", list(listor), key="sc_lista_val")
+        marknad, tickers, namnkarta = f"⭐ {lnamn}", list(listor[lnamn]), {t: M.namn(t) for t in listor[lnamn]}
+    else:
+        marknad = val.split(" ", 1)[1]
+        namnkarta = M.MARKNADER[marknad]["bolag"]
+        tickers = list(namnkarta)
+    with st.expander("Marknadsöversikt – trenden på alla marknader", expanded=True):
+        trender = _marknadsoversikt(marknad)
+        st.caption("Upptrend = index över stigande SMA 200 · Nedtrend = under fallande SMA 200 · Sidled = blandat.")
+    _banner(marknad, len(tickers), trender.get(marknad) if marknad in M.MARKNADER else None)
+
+    nyckel = (marknad, tuple(tickers))
+    if st.button(f"▶ Kör screening – {marknad} ({len(tickers)} bolag)", type="primary"):
+        st.session_state["sc_kor"] = nyckel
+        st.session_state.pop("fu_kor", None)
+    if st.session_state.get("sc_kor") != nyckel:
+        st.info("Klicka på Kör screening. Den tekniska screeningen av en hel marknad tar 10–30 sekunder.")
+        return
+    with st.spinner("Hämtar kurser för hela marknaden …"):
+        kurser = _kurser(tuple(tickers))
+        if marknad in M.MARKNADER:
+            _, idx = _marknadsindex(marknad)
+        else:
+            idx = None
+        rader = []
+        for t in tickers:
+            ix = idx if idx is not None else _index(BT.indexkod(t))
+            r = S.teknisk_rad(t, kurser.get(t), ix, namnkarta.get(t, t))
+            if r["ok"]:
+                rader.append(r)
+    saknas = [t for t in tickers if t not in {r["ticker"] for r in rader}]
+    if saknas:
+        st.caption(f"Saknar kursdata för {len(saknas)} av {len(tickers)}: {', '.join(saknas[:12])}{' …' if len(saknas) > 12 else ''}")
+    if not rader:
+        st.error("Ingen kursdata kunde hämtas.")
+        return
+    f1, f2 = st.tabs(["📈 Teknisk analys", "📊 Fundamenta"])
+    with f1:
+        _flik_teknisk(rader, listor)
+    with f2:
+        _flik_fundamenta(rader, listor)
     if listor:
         with st.expander("Hantera bevakningslistor"):
-            for namn, t in listor.items():
+            for n, t in listor.items():
                 c = st.columns([3, 1])
-                c[0].markdown(f"**{html.escape(namn)}**: {', '.join(t) or '–'}")
-                if c[1].button("Ta bort lista", key=f"bev_del_{namn}"):
-                    ny = {k: v for k, v in listor.items() if k != namn}
-                    _spara_listor(ny)
+                c[0].markdown(f"**{html.escape(n)}**: {', '.join(t) or '–'}")
+                if c[1].button("Ta bort lista", key=f"bev_del_{n}"):
+                    _spara_listor({k: v for k, v in listor.items() if k != n})
                     st.rerun()
-            st.caption("Listorna sparas i adressen – bokmärk sidan efter en ändring. Välj en lista under Vilka aktier? (⭐).")
-
-
-def _flik_nyckeltal(rader):
-    alt_ = list(N.MATT)
-    valda = st.multiselect("Kolumner", alt_, default=STANDARDKOLUMNER, format_func=lambda k: N.MATT[k][0], key="sc_kol")
-    rad = []
-    for r in rader:
-        x = {"Namn": f"{sokruta.flagga(r['ticker'])} {r['namn']} ({r['ticker']})"}
-        for k in valda:
-            v = r["nyckeltal"].get(k)
-            typ = N.MATT[k][2]
-            x[N.MATT[k][0]] = None if v is None else (v * 100 if typ == "pct" else v / 1e6 if typ == "belopp" else v)
-        rad.append(x)
-    konf = {}
-    for k in valda:
-        namn, _, typ, _, forkl = N.MATT[k]
-        fmt = "%.1f %%" if typ == "pct" else "%.0f mn" if typ == "belopp" else "%.2f"
-        konf[namn] = st.column_config.NumberColumn(namn, format=fmt, help=forkl)
-    st.dataframe(pd.DataFrame(rad), hide_index=True, width="stretch", column_config=konf)
-    st.caption("Senaste värden: rullande 12 månader (eller senaste år), värderingstal på dagens kurs. Belopp i miljoner i bolagets "
-               "rapportvaluta. Klicka på en kolumnrubrik för att sortera. Samma siffror som i Aktieanalys.")
-
-
-def _flik_swing(rader, aktiva):
-    tabell = []
-    for r in rader:
-        sw = r["_sw"]
-        kanda = [v for v in sw.values() if v is not None]
-        rad = {"Namn": f"{sokruta.flagga(r['ticker'])} {r['ticker']}",
-               "Klarar": f"{sum(1 for v in kanda if v)} av {len(aktiva)}" if aktiva else "–",
-               "Kurs": r["pris"], "Trend": I.STADIER.get(r["stadium"], "–").split(" – ")[-1],
-               "Mot SMA 200": _pct(r["avst200"], 0, True), "Mot SMA 50": _pct(r["avst50"], 0, True),
-               "RSI": None if r.get("rsi") is None else round(r["rsi"]), "Till stöd": _pct(r["till_stod"], 1),
-               "Insiderköp": "–" if r.get("insiderkop") is None else str(r["insiderkop"])}
-        rad.update({"✓ " + S.SWINGFILTER[k][0]: ("✅" if v else "❌" if v is False else "–") for k, v in sw.items()})
-        tabell.append(rad)
-    st.dataframe(pd.DataFrame(tabell), hide_index=True, width="stretch",
-                 column_config={"Kurs": st.column_config.NumberColumn(format="%.2f")})
-    st.caption("✅ = klarar filtret, ❌ = klarar inte, – = data saknas. Slå på filtren under Swingfilter ovan.")
-    with st.expander("Vad betyder filtren?"):
-        for namn, forkl in S.SWINGFILTER.values():
-            st.markdown(f"**{namn}** – {forkl}")
-        st.caption("Forskning: trendfilter (Faber 2007), insiderköp (Lakonishok & Lee 2001). Candles har svagt stöd "
-                   "(Marshall, Young & Rose 2006). Testa kombinationerna i Backtest → Kombinationstest.")
+    with st.expander("Så fungerar signalerna"):
+        for g in SG.GRUPPER:
+            st.markdown(f"**{g}**")
+            for k, (nm, grupp, forkl, forsk) in SG.SIGNALER.items():
+                if grupp == g:
+                    st.markdown(f"- **{nm}** {'(teknisk)' if k in SG.TEKNISKA else '(fundamenta)'} – {forkl} *({forsk})*")
+        st.caption("Marknadslistorna (Large & Mid Cap) finns i marknader.py och kan ändras. Sektortrenden mäts med amerikanska "
+                   "sektorfonder som global proxy. Testa kombinationer i Backtest innan du litar på dem.")

@@ -90,15 +90,14 @@ def borslista(g: dict) -> str:
 
 
 def indexkod(ticker: str) -> str:
-    t = ticker.upper()
-    if t.endswith(".ST"):
-        return "^OMX"
-    if t.endswith(".CO"):
-        return "^OMXC25"
-    if t.endswith(".HE"):
-        return "^OMXH25"
-    if t.endswith(".OL") or t.endswith(".DE") or t.endswith(".PA") or t.endswith(".AS"):
-        return "^STOXX50E"
+    """Marknadens index för en aktie (för relativ styrka, beta och marknadstrend)."""
+    try:
+        import marknader as M
+        m = M.marknad_for(ticker)
+        if m:
+            return M.MARKNADER[m]["index"][0]
+    except Exception:
+        pass
     return "^GSPC"
 
 
