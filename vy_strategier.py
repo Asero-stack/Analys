@@ -190,11 +190,24 @@ def flik(marknad, tickers, namnkarta, kurser, idx, indexnamn, listor):
     platser = S["platser"]
     namn_for = lambda t: namnkarta.get(t) or M.namn(t) or t
 
-    # Stockholm: guiden använder breda OMXSPI
+    # Stockholm: guiden använder hela börsen (OMXSPI) – både som index och som aktielista
     if marknad == "Stockholm":
         s = VS._index("^OMXSPI")
         if s is not None and len(s) > 150:
             idx, indexnamn = s, "OMXSPI (Stockholmsbörsens breda index)"
+        hela = st.toggle(f"Hela Stockholmsbörsen – Large, Mid och Small Cap ({len(M.STOCKHOLM_ALLA)} bolag, som OMXSPI i guiden)",
+                         value=True, key="str_hela")
+        if hela:
+            saknas = tuple(t for t in M.STOCKHOLM_ALLA if t not in kurser)
+            if saknas:
+                with st.spinner(f"Hämtar kurser för {len(saknas)} bolag till …"):
+                    kurser = {**kurser, **_kurser(saknas)}
+            tickers = [t for t in M.STOCKHOLM_ALLA if t in kurser]
+            namnkarta = {**M.STOCKHOLM_ALLA, **namnkarta}
+            st.caption(f"{len(tickers)} av {len(M.STOCKHOLM_ALLA)} bolag har kursdata (avnoterade bolag hoppas över). "
+                       "First North ingår inte – det gör inte OMXSPI heller.")
+        else:
+            st.caption("Bara Large och Mid Cap – strategin hittar då färre köpsignaler än i guiden.")
 
     # 1. Sälj-kontroll
     _steg(1, "Kontrollera först vad som ska säljas")

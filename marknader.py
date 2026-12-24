@@ -140,6 +140,82 @@ UBER:Uber;UNH:UnitedHealth;UNP:Union Pacific;UPS:UPS;USB:U.S. Bancorp;V:Visa;VZ:
 }
 
 
+# Hela Stockholmsbörsens huvudlista (Large, Mid och Small Cap ≈ OMXSPI), ett aktieslag per bolag.
+# Används av strategier som kräver hela marknaden, t.ex. Rekylfångaren. Källa: Nasdaq Stockholms bolagslista
+# (jan 2024) kompletterad med senare noteringar. Avnoterade bolag hoppas över automatiskt (saknar kursdata).
+STOCKHOLM_ALLA = _lista("""
+8TRA.ST:TRATON;AAK.ST:AAK;ABB.ST:ABB;ABLI.ST:Abliva;ACAD.ST:AcadeMedia;ACE.ST:Ascelia Pharma;ACRI-B.ST:Acrinova;
+ACTI.ST:Active Biotech;ADDT-B.ST:Addtech;AFRY.ST:AFRY;ALFA.ST:Alfa Laval;ALIF-B.ST:AddLife;ALIG.ST:Alimak Group;
+ALIV-SDB.ST:Autoliv;ALLEI.ST:Alleima;ALLIGO-B.ST:Alligo;AMBEA.ST:Ambea;ANNE-B.ST:Annehem Fastigheter;
+ANOD-B.ST:Addnode Group;ANOT.ST:Anoto Group;AOI.ST:Africa Oil;APOTEA.ST:Apotea;AQ.ST:AQ Group;ARION-SDB.ST:Arion
+Banki;ARISE.ST:Arise;ARJO-B.ST:Arjo;ARP.ST:Arctic Paper;ARPL.ST:Arla Plast;ASMDEE-B.ST:Asmodee;ASSA-B.ST:Assa
+Abloy;ATCO-A.ST:Atlas Copco;ATIC.ST:Actic Group;ATORX.ST:Alligator Bioscience;ATRLJ-B.ST:Atrium Ljungberg;
+ATT.ST:Attendo;AXFO.ST:Axfood;AZA.ST:Avanza;AZN.ST:AstraZeneca;B3.ST:B3 Consulting Group;BACTI-B.ST:Bactiguard
+Holding;BALCO.ST:Balco Group;BALD-B.ST:Balder;BEGR.ST:BE Group;BEIA-B.ST:Beijer Alma;BEIJ-B.ST:Beijer Ref;
+BERG-B.ST:Bergman & Beving;BESQ.ST:Besqab;BETCO.ST:Better Collective;BETS-B.ST:Betsson;BFG.ST:Byggfakta Group Nordic
+HoldCo;BHG.ST:BHG Group;BICO.ST:BICO Group;BILI-A.ST:Bilia;BILL.ST:Billerud;BINV.ST:BioInvent International;
+BIOA-B.ST:BioArctic;BIOG-B.ST:BioGaia;BIOT.ST:Biotage;BMAX.ST:Byggmax Group;BOL.ST:Boliden;BONAV-B.ST:Bonava;
+BONEX.ST:BONESUPPORT HOLDING;BONG.ST:Bong;BOOZT.ST:Boozt;BORG.ST:Björn Borg;BOUL.ST:Boule Diagnostics;
+BRAV.ST:Bravida;BRIN-B.ST:Brinova Fastigheter;BTS-B.ST:BTS Group;BUFAB.ST:Bufab;BULTEN.ST:Bulten;BURE.ST:Bure
+Equity;CALTX.ST:Calliditas Therapeutics;CAMX.ST:Camurus;CANTA.ST:Cantargia;CAST.ST:Castellum;CAT-B.ST:Catella;
+CATE.ST:Catena;CBTT-B.ST:Christian Berner Tech Trade;CCC.ST:Cavotec;CCOR-B.ST:Concordia Maritime;
+CEVI.ST:CellaVision;CIBUS.ST:Cibus;CINT.ST:Cint;CLA-B.ST:Cloetta;CLAS-B.ST:Clas Ohlson;CNCJO-B.ST:Concejo;
+COIC.ST:Concentric;COOR.ST:Coor Service Management Hold.;COPP.ST:Copperstone Resources;CORE-B.ST:Corem Property
+Group;CRAD-B.ST:C-RAD;CRED-A.ST:Creades;CS.ST:CoinShares International;CTEK.ST:CTEK;CTM.ST:Catella;CTT.ST:CTT
+Systems;DEDI.ST:Dedicare;DIOS.ST:Dios;DOM.ST:Dometic;DORO.ST:DORO;DUNI.ST:Duni;DURC-B.ST:Duroc;DUST.ST:Dustin
+Group;EAST.ST:Eastnine;EGTX.ST:Egetis Therapeutics;EKTA-B.ST:Elekta;ELAN-B.ST:Elanders;ELON.ST:Elon;
+ELTEL.ST:Eltel;ELUX-B.ST:Electrolux;EMBRAC-B.ST:Embracer;EMIL-B.ST:Fastighetsbolaget Emilshus;ENEA.ST:Enea;
+ENGCON-B.ST:engcon;ENRO.ST:Eniro Group;EOLU-B.ST:Eolus Vind;EPEN.ST:Ependion;EPI-A.ST:Epiroc;EPIS-B.ST:Episurf;
+EPRO-B.ST:Electrolux Professional;EQT.ST:EQT;ERIC-B.ST:Ericsson;ESSITY-B.ST:Essity;EVO.ST:Evolution;EWRK.ST:Ework
+Group;FABG.ST:Fabege;FAG.ST:Fagerhult Group;FASTAT.ST:Fastator;FG.ST:Fasadgruppen Group;FING-B.ST:Fingerprint
+Cards;FMM-B.ST:FM Mattsson Mora Group;FNM.ST:Ferronordic;FNOX.ST:Fortnox;FOI-B.ST:Fenix Outdoor International;
+FPAR-A.ST:Fastpartner;FPIP.ST:Formpipe Software;G5EN.ST:G5 Entertainment;GARO.ST:Garo;GETI-B.ST:Getinge;
+GIGSEK.ST:Gaming Innovation Group;GPG.ST:Genova Property Group;GREEN.ST:Green Landscaping Group;GRNG.ST:Gränges;
+HACK.ST:Hacksaw;HAKI-B.ST:HAKI Safety;HANZA.ST:HANZA;HAV-B.ST:Havsfrun Investment;HEBA-B.ST:HEBA;HEM.ST:Hemnet
+Group;HEXA-B.ST:Hexagon;HM-B.ST:H&M;HMS.ST:HMS Networks;HNSA.ST:Hansa Biopharma;HOFI.ST:Hoist Finance;
+HOLM-B.ST:Holmen;HPOL-B.ST:Hexpol;HTRO.ST:Hexatronic;HUFV-A.ST:Hufvudstaden;HUM.ST:Humana;HUSQ-B.ST:Husqvarna;
+IAR-B.ST:I.A.R Systems Group;IBT-B.ST:Infant Bacterial Therapeutics;IMMNOV.ST:Immunovia;IMMU.ST:Mendus;
+INDT.ST:Indutrade;INDU-C.ST:Industrivärden;INFREA.ST:Infrea;INSTAL.ST:Instalco;INTRUM.ST:Intrum;INVE-B.ST:Investor;
+INWI.ST:Inwido;IPCO.ST:International Petroleum Corp.;IRLAB-A.ST:IRLAB Therapeutics;IS.ST:Image Systems;
+ISOFOL.ST:Isofol Medical;ITAB.ST:ITAB Shop Concept;IVSO.ST:INVISIO;JM.ST:JM;JOMA.ST:John Mattson
+Fastighetsföretagen;K2A-B.ST:K2A Knaust & Andersson;KABE-B.ST:KABE Group;KAR.ST:Karnov Group;KDEV.ST:Karolinska
+Development;KFAST-B.ST:K-Fast Holding;KIND-SDB.ST:Kindred Group;KINV-B.ST:Kinnevik;KLARA-B.ST:KlaraBo Sverige;
+KNOW.ST:Knowit;LAGR-B.ST:Lagercrantz;LAMM-B.ST:Lammhults Design Group;LATO-B.ST:Latour;LIAB.ST:Lindab International;
+LIFCO-B.ST:Lifco;LIME.ST:Lime Technologies;LINC.ST:Linc;LOGI-B.ST:Logistea;LOOMIS.ST:Loomis;LUC.ST:Lucara Diamond
+Corp;LUG.ST:Lundin Gold;LUMI.ST:Lundin Mining;LUND-B.ST:L E Lundbergföretagen;MAHA-A.ST:Maha Energy;
+MANG.ST:Mangold;MCAP.ST:MedCap;MCOV-B.ST:Medicover;MEAB-B.ST:Malmbergs Elektriska;MEKO.ST:Meko;MILDEF.ST:Mildef
+Group;MIPS.ST:MIPS;MMGR-B.ST:Momentum Group;MOB.ST:Moberg Pharma;MOMENT.ST:Moment Group;MSAB-B.ST:Micro
+Systemation;MSON-B.ST:Midsona;MTG-B.ST:MTG;MTRS.ST:Munters Group;MVIR.ST:Medivir;MYCR.ST:Mycronic;NAXS.ST:NAXS;
+NCAB.ST:NCAB;NCC-B.ST:NCC;NDA-SE.ST:Nordea;NELLY.ST:Nelly Group;NETEL.ST:Netel Holding;NETI-B.ST:Net Insight;
+NEWA-B.ST:New Wave;NGS.ST:NGS Group;NIBE-B.ST:NIBE;NICA.ST:Nanologica;NIL-B.ST:Nilörngruppen;NIVI-B.ST:Nivika
+Fastigheter;NMAN.ST:Nederman;NOBI.ST:Nobia;NOLA-B.ST:Nolato;NORB-B.ST:Nordisk Bergteknik;NORION.ST:Norion Bank;
+NORVA.ST:Norva24 Group;NOTE.ST:NOTE;NP3.ST:NP3 Fastigheter;NPAPER.ST:Nordic Paper Holding;NTEK-B.ST:NOVOTEK;
+NWG.ST:Nordic Waterproofing Holding;NYF.ST:Nyfosa;OEM-B.ST:OEM International;ONCO.ST:Oncopeptides;OP.ST:Oscar
+Properties Holding;ORES.ST:Öresund;ORRON.ST:Orrön Energy;ORTI-B.ST:Ortivus;ORX.ST:Orexo;OVZON.ST:Ovzon;OX2.ST:OX2;
+PACT.ST:Proact IT Group;PCELL.ST:PowerCell Sweden;PEAB-B.ST:Peab;PENG-B.ST:Projektengagemang Sweden;PIERCE.ST:Pierce
+Group;PION-B.ST:PION Group;PLAZ-B.ST:Platzer Fastigheter Holding;PNDX-B.ST:Pandox;PREC.ST:Precise Biometrics;
+PREV-B.ST:Prevas;PRFO.ST:Profoto Holding;PRIC-B.ST:Pricer;PROB.ST:Probi;PROF-B.ST:Profilgruppen;QLINEA.ST:Q-Linea;
+QLIRO.ST:Qliro;RAIL.ST:Railcare Group;RATO-B.ST:Ratos;RAY-B.ST:RaySearch Laboratories;REJL-B.ST:Rejlers;
+RESURS.ST:Resurs Holding;RIZZO-B.ST:Rizzo Group;RROS.ST:Rottneros;RUSTA.ST:Rusta;RVRC.ST:RVRC Holding;
+SAAB-B.ST:Saab;SAFETY-B.ST:mySafety Group;SAGA-B.ST:Sagax;SAMPO-SDB.ST:Sampo Oyj;SAND.ST:Sandvik;SANION.ST:Saniona;
+SAS.ST:SAS;SAVE.ST:Nordnet;SBB-B.ST:SBB;SCA-B.ST:SCA;SCST.ST:Scandi Standard;SDIP-B.ST:Sdiptech;SEAF.ST:Seafire;
+SEB-A.ST:SEB;SECT-B.ST:Sectra;SECU-B.ST:Securitas;SEDANA.ST:Sedana Medical;SEZI.ST:Senzime;SF.ST:Stillfront Group;
+SFAB.ST:Solid Försäkringsaktiebolag;SGG.ST:Sensys Gatso Group;SHB-A.ST:Handelsbanken;SHOT.ST:Scandic Hotels Group;
+SINCH.ST:Sinch;SINT.ST:SinterCast;SIVE.ST:Sivers Semiconductors;SKA-B.ST:Skanska;SKF-B.ST:SKF;SKIS-B.ST:SkiStar;
+SLEEP.ST:Sleep Cycle;SLP-B.ST:Swedish Logistic Property;SOBI.ST:Sobi;SOF-B.ST:Softronic;SSAB-A.ST:SSAB;
+STAR-B.ST:Starbreeze;STE-R.ST:Stora Enso;STEF-B.ST:Stendörren Fastigheter;STOR-B.ST:Storskogen Group;STRAX.ST:Strax;
+STWK.ST:Stockwik Förvaltning;SVED-B.ST:Svedbergs;SVIK.ST:Studsvik;SVOL-B.ST:Svolder;SWEC-B.ST:Sweco;
+SWED-A.ST:Swedbank;SYNACT.ST:SynAct Pharma;SYNSAM.ST:Synsam;SYSR.ST:Systemair;TDVOX.ST:Tobii Dynavox;
+TEBEDE-A.ST:Tebede;TEL2-B.ST:Tele2;TELIA.ST:Telia;TETY.ST:Tethys Oil;TFBANK.ST:TF Bank;THULE.ST:Thule;
+TIETOS.ST:Tietoevry;TIGO-SDB.ST:Millicom Int. Cellular;TOBII.ST:Tobii;TRAC-B.ST:Traction;TRAD.ST:TradeDoubler;
+TRANS.ST:Transtema Group;TREL-B.ST:Trelleborg;TRIAN-B.ST:Trianon;TROAX.ST:Troax;TRUE-B.ST:Truecaller;VBG-B.ST:VBG
+GROUP;VEFAB.ST:VEF;VESTUM.ST:Vestum;VICO.ST:Vicore Pharma Holding;VIT-B.ST:Vitec Software Group;VITR.ST:Vitrolife;
+VIVE.ST:Vivesto;VNV.ST:VNV Global;VOLCAR-B.ST:Volvo Cars;VOLO.ST:Volati;VOLV-B.ST:Volvo;VPLAY-B.ST:Viaplay;
+VSURE.ST:Verisure;WALL-B.ST:Wallenstam;WBGR-B.ST:Wästbygg Gruppen;WIHL.ST:Wihlborgs;WISE.ST:Wise Group;
+XANO-B.ST:XANO Industri;XBRANE.ST:Xbrane Biopharma;XSPRAY.ST:Xspray Pharma;XVIVO.ST:Xvivo;YUBICO.ST:Yubico
+""")
+
+
 def marknad_for(ticker: str) -> str | None:
     t = ticker.upper()
     for namn, m in MARKNADER.items():
@@ -157,4 +233,4 @@ def namn(ticker: str) -> str:
     for m in MARKNADER.values():
         if ticker in m["bolag"]:
             return m["bolag"][ticker]
-    return ticker
+    return STOCKHOLM_ALLA.get(ticker, ticker)
