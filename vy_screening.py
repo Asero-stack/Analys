@@ -18,6 +18,25 @@ import tv
 STANDARDKOLUMNER = ["pe", "ps", "rev_g", "eps_g", "ebit_m", "roe", "roic", "ev_ebit", "nd_ebitda", "direkt"]
 GRON, ROD, GUL, GRA = "#0F766E", "#B42318", "#A16207", "#9AA3B2"
 MAX_FUND = 60
+AKTIE = "📄 Aktieanalys"
+FLIKNAMN = {"teknisk": "Teknisk analys", "fairvalue": "Fair value", "oversikt": "Översikt"}
+
+
+def _oppna(ticker, flik="oversikt"):
+    """Öppnar aktieanalysen för en aktie i samma vy (körs som callback innan sidan ritas om)."""
+    st.session_state["vald_ticker"] = ticker
+    st.session_state["sc_lage"] = AKTIE
+    st.session_state["aktie_vy"] = FLIKNAMN.get(flik, "Översikt")
+    st.session_state["fran_screening"] = True
+
+
+def _sokfilter(rader, key):
+    """Sökruta för att hitta aktier i resultatet (namn, ticker eller sektor)."""
+    q = st.text_input("Sök i resultatet", key=key, placeholder="🔎 Sök på namn, ticker eller sektor …",
+                      label_visibility="collapsed").strip().lower()
+    if not q:
+        return rader
+    return [r for r in rader if q in (str(r.get("namn", "")) + " " + r["ticker"] + " " + str(r.get("sektor", ""))).lower()]
 CSS = """<style>
 .pi-kpi{border:1px solid #E2E5EB;border-radius:14px;padding:12px 14px;background:#FFFFFF;height:100%}
 .pi-kpi .t{font-size:11px;font-weight:700;letter-spacing:.06em;color:#5B6577;text-transform:uppercase}
@@ -219,84 +238,138 @@ def _banner(marknad, antal, trend_info):
 
 # ---------- Teknisk analys ----------
 
+def _st(r, k):
+    return (r["signaler"].get(k) or {}).get("status")
+
+
+UPPSATTNINGAR = {
+    "Alla aktier": ("Alla aktier i marknaden, sorterade efter teknisk poäng.", lambda r: True),
+    "Köpläge i upptrend": ("Stigande trend (kurs > SMA 50 > SMA 200) och en svacka: RSI under 45, rekyl senaste månaden eller nära stöd.",
+                           lambda r: _st(r, "sma") == 1 and (_st(r, "rsi") == 1 or _st(r, "reversal") == 1 or _st(r, "stod") == 1)),
+    "Momentum och utbrott": ("Starkare än index, nära 52-veckors högsta och i stigande trend.",
+                             lambda r: _st(r, "rs") == 1 and _st(r, "hog52") == 1 and _st(r, "sma") == 1),
+    "Översålda": ("RSI under 30 – kraftigt nedtryckta. Kräver bekräftelse innan köp.", lambda r: (r["rsi"] or 100) < 30),
+    "MACD-vändning": ("MACD har korsat upp senaste 5 dagarna och trenden är inte fallande.",
+                      lambda r: bool(r["macd_korsupp"]) and _st(r, "sma") != -1),
+    "Positiv candlestick": ("Hammer eller Bullish engulfing de senaste 3 dagarna.", lambda r: _st(r, "candle") == 1),
+    "Undvik – nedtrend": ("Kurs < SMA 50 < SMA 200. Bra att veta vilka du ska låta bli.", lambda r: _st(r, "sma") == -1),
+}
+FARGPRICK = {"#0F766E": "🟢", "#2F8F83": "🟢", "#A16207": "🟡", "#C2410C": "🟠", "#B42318": "🔴", "#6B7280": "⚪"}
+
+
+def _grupprickar(r, grupp):
+    return "".join(SG.PRICKAR[_st(r, k)] for k in SG.TEKNISKA if SG.SIGNALER[k][1] == grupp)
+
+
 def _flik_teknisk(rader, listor):
-    vanster, hoger = st.columns([1, 3.3])
-    with vanster:
-        with st.container(border=True):
-            st.markdown("**Tekniska filter**")
+    n_sig = len(SG.TEKNISKA)
+    for r in rader:
+        r["lage_text"], r["lage_farg"] = SG.klartext(r["signaler"])
+    # 1. Färdiga uppsättningar
+    st.markdown("**Vad letar du efter?**")
+    preset = _segment("Uppsättning", list(UPPSATTNINGAR), "tk_preset")
+    st.caption(UPPSATTNINGAR[preset][0])
+    # 2. Egna filter (valfria)
+    with st.expander("Egna filter"):
+        f1, f2, f3 = st.columns(3)
+        with f1:
             namn = {SG.SIGNALER[k][0]: k for k in SG.TEKNISKA}
             krav = [namn[v] for v in _pills("Måste vara gröna", list(namn), "tk_krav", "Bara aktier där alla valda signaler är gröna.")]
-            min_p = st.slider("Minsta teknisk poäng", -10, 10, -10, key="tk_minp", help="Gröna minus röda av de tio tekniska signalerna.")
+        with f2:
+            min_p = st.slider("Minsta teknisk poäng", -n_sig, n_sig, -n_sig, key="tk_minp", help="Gröna minus röda signaler.")
             rsi_lo, rsi_hi = st.slider("RSI mellan", 0, 100, (0, 100), key="tk_rsi")
+        with f3:
             macd = st.selectbox("MACD", ["Alla", "Över signallinjen", "Korsat upp senaste 5 dagarna", "Under signallinjen"], key="tk_macd")
             min_tr = st.number_input("Minsta Trendbetyg", 0.0, 5.0, 0.0, 0.5, key="tk_trend", help=BT.BESKRIVNING["Trend"])
             min_rk = st.number_input("Minsta Riskbetyg (högre = lägre risk)", 0.0, 5.0, 0.0, 0.5, key="tk_risk", help=BT.BESKRIVNING["Risk"])
 
     def klarar(r):
-        if any(r["signaler"][k]["status"] != 1 for k in krav):
+        if not UPPSATTNINGAR[preset][1](r):
             return False
-        if min_p > -10 and r["poang"] < min_p:
+        if any(_st(r, k) != 1 for k in krav) or (min_p > -n_sig and r["poang"] < min_p):
             return False
         if r["rsi"] is not None and not (rsi_lo <= r["rsi"] <= rsi_hi):
             return False
-        if macd == "Över signallinjen" and not r["macd_over"]:
+        if (macd == "Över signallinjen" and not r["macd_over"]) or (macd == "Korsat upp senaste 5 dagarna" and not r["macd_korsupp"]) \
+                or (macd == "Under signallinjen" and r["macd_over"] is not False):
             return False
-        if macd == "Korsat upp senaste 5 dagarna" and not r["macd_korsupp"]:
-            return False
-        if macd == "Under signallinjen" and r["macd_over"] is not False:
-            return False
-        if min_tr and (r["trend"] or 0) < min_tr:
-            return False
-        if min_rk and (r["risk"] or 0) < min_rk:
-            return False
-        return True
-    n_filter = len(krav) + (min_p > -10) + ((rsi_lo, rsi_hi) != (0, 100)) + (macd != "Alla") + bool(min_tr) + bool(min_rk)
+        return not ((min_tr and (r["trend"] or 0) < min_tr) or (min_rk and (r["risk"] or 0) < min_rk))
     traffar = [r for r in rader if klarar(r)]
-    st.session_state["tk_traffar"] = [r["ticker"] for r in (traffar if n_filter else rader)]
-    with hoger:
-        k = st.columns(4)
-        _kpi(k[0], "Bolag", len(rader), "med kursdata")
-        _kpi(k[1], "Klarar filtren", len(traffar) if n_filter else "–", f"{n_filter} filter aktiva" if n_filter else "Inga filter valda")
-        bredd = np.mean([1 if (r["signaler"]["sma"]["varde"] or 0) > 0 else 0 for r in rader]) if rader else 0
-        _kpi(k[2], "Marknadsbredd", _pct(bredd, 0, False), "andel aktier över SMA 200")
-        _kpi(k[3], "Snitt teknisk poäng", f"{np.mean([r['poang'] for r in rader]):+.1f}".replace(".", ","), "av max +10")
-        st.write("")
-        c1, c2 = st.columns([1.4, 1])
-        sortera = c1.selectbox("Sortera", ["Teknisk poäng", "Trendbetyg", "RSI (lägst först)", "1 mån", "3 mån"], key="tk_sort",
-                               label_visibility="collapsed")
-        bara = c2.toggle("Bara träffar", value=bool(n_filter), key="tk_bara", disabled=not n_filter)
-        visa = traffar if (n_filter and bara) else rader
-        if not visa:
-            st.info("Ingen aktie klarar alla filter. Sänk ett krav – eller vänta: ibland är det klokt att inte köpa.")
-            return
-        nyckel = {"Teknisk poäng": lambda r: -r["poang"], "Trendbetyg": lambda r: -(r["trend"] or 0),
-                  "RSI (lägst först)": lambda r: r["rsi"] if r["rsi"] is not None else 999,
-                  "1 mån": lambda r: -(r["m1"] or -9), "3 mån": lambda r: -(r["m3"] or -9)}[sortera]
-        visa = sorted(visa, key=nyckel)
-        df = pd.DataFrame([{"Namn": _namn(r), "Kurs": r["pris"], "1 mån": (r["m1"] or 0) * 100, "3 mån": (r["m3"] or 0) * 100,
-                            "Poäng": r["poang"], "Trendbetyg": _stj(r["trend"]), "RSI": r["rsi"],
-                            "MACD": ("↑ korsat upp" if r["macd_korsupp"] else "över" if r["macd_over"] else "under" if r["macd_over"] is False else "–"),
-                            **{SG.SIGNALER[k][0]: SG.PRICKAR[r["signaler"][k]["status"]] for k in SG.TEKNISKA}} for r in visa])
-        konf = {"Kurs": st.column_config.NumberColumn(format="%.2f"), "1 mån": st.column_config.NumberColumn(format="%+.1f %%"),
-                "3 mån": st.column_config.NumberColumn(format="%+.1f %%"),
-                "Poäng": st.column_config.ProgressColumn("Teknisk poäng", min_value=-10, max_value=10, format="%d"),
-                "RSI": st.column_config.NumberColumn(format="%.0f"),
-                "Trendbetyg": st.column_config.TextColumn(help=BT.BESKRIVNING["Trend"])}
-        konf.update({SG.SIGNALER[k][0]: st.column_config.TextColumn(help=SG.SIGNALER[k][2], width="small") for k in SG.TEKNISKA})
-        val = _valj_rad(df, konf, "tk_tab")
-        st.caption("🟢 grön · ⚪ neutral · 🔴 röd · ▫️ saknas. Håll muspekaren över en kolumnrubrik för förklaringen. Klicka på en rad för diagrammet.")
+    st.session_state["tk_traffar"] = [r["ticker"] for r in traffar]
+
+    # 3. Nyckeltal för marknaden
+    k = st.columns(4)
+    _kpi(k[0], "Träffar", f"{len(traffar)} av {len(rader)}", preset)
+    bredd = np.mean([1 if (r["signaler"]["sma"]["varde"] or 0) > 0 else 0 for r in rader]) if rader else 0
+    _kpi(k[1], "Marknadsbredd", _pct(bredd, 0, False), "andel aktier över SMA 200")
+    _kpi(k[2], "I köpläge", sum(1 for r in rader if "köpläge" in r["lage_text"]), "upptrend med svacka")
+    _kpi(k[3], "I nedtrend", sum(1 for r in rader if r["lage_text"].startswith("Nedtrend")), "kurs < SMA 50 < SMA 200")
+    st.write("")
+
+    # 4. Tabellen
+    c1, c2, c3 = st.columns([2.2, 1.2, 1])
+    with c1:
+        visa = _sokfilter(traffar, "tk_sok")
+    sortera = c2.selectbox("Sortera", ["Teknisk poäng", "Trendbetyg", "RSI (lägst först)", "1 mån", "3 mån"], key="tk_sort",
+                           label_visibility="collapsed")
+    alla_sig = c3.toggle("Visa varje signal", key="tk_alla")
+    if not visa:
+        st.info("Ingen aktie matchar. Välj en annan uppsättning eller ta bort ett filter – ibland är det klokt att inte köpa.")
+        return
+    nyckel = {"Teknisk poäng": lambda r: -r["poang"], "Trendbetyg": lambda r: -(r["trend"] or 0),
+              "RSI (lägst först)": lambda r: r["rsi"] if r["rsi"] is not None else 999,
+              "1 mån": lambda r: -(r["m1"] or -9), "3 mån": lambda r: -(r["m3"] or -9)}[sortera]
+    visa = sorted(visa, key=nyckel)
+    rad = []
+    for r in visa:
+        x = {"Namn": _namn(r), "Kurs": r["pris"], "1 mån": (r["m1"] or 0) * 100,
+             "Läge": f"{FARGPRICK.get(r['lage_farg'], '⚪')} {r['lage_text']}", "Poäng": r["poang"],
+             "Momentum": _grupprickar(r, "Momentum"), "Trend": _grupprickar(r, "Trend"), "Timing": _grupprickar(r, "Timing"),
+             "RSI": r["rsi"], "MACD": ("↑ korsat upp" if r["macd_korsupp"] else "över" if r["macd_over"] else "under" if r["macd_over"] is False else "–"),
+             "Candlestick": f"{SG.PRICKAR[_st(r, 'candle')]} {r['signaler']['candle']['varde'] or '–'}",
+             "Marknad": SG.PRICKAR[_st(r, "marknad")], "Trendbetyg": _stj(r["trend"])}
+        if alla_sig:
+            x.update({SG.SIGNALER[kk][0]: SG.PRICKAR[_st(r, kk)] for kk in SG.TEKNISKA})
+        rad.append(x)
+    df = pd.DataFrame(rad)
+    gr_help = lambda g: " · ".join(SG.SIGNALER[kk][0] for kk in SG.TEKNISKA if SG.SIGNALER[kk][1] == g)
+    konf = {"Kurs": st.column_config.NumberColumn(format="%.2f"), "1 mån": st.column_config.NumberColumn(format="%+.1f %%"),
+            "Läge": st.column_config.TextColumn(help="Sammanfattning i klartext av trend, RSI, rekyl och stöd."),
+            "Poäng": st.column_config.ProgressColumn("Teknisk poäng", min_value=-n_sig, max_value=n_sig, format="%d",
+                                                     help="Gröna minus röda av alla tekniska signaler."),
+            "Momentum": st.column_config.TextColumn(help=gr_help("Momentum")), "Trend": st.column_config.TextColumn(help=gr_help("Trend")),
+            "Timing": st.column_config.TextColumn(help=gr_help("Timing")), "RSI": st.column_config.NumberColumn(format="%.0f", help=SG.SIGNALER["rsi"][2]),
+            "MACD": st.column_config.TextColumn(help=SG.SIGNALER["macd"][2]),
+            "Candlestick": st.column_config.TextColumn(help=SG.SIGNALER["candle"][2]),
+            "Marknad": st.column_config.TextColumn(help=SG.SIGNALER["marknad"][2], width="small"),
+            "Trendbetyg": st.column_config.TextColumn(help=BT.BESKRIVNING["Trend"])}
+    if alla_sig:
+        konf.update({SG.SIGNALER[kk][0]: st.column_config.TextColumn(help=SG.SIGNALER[kk][2], width="small") for kk in SG.TEKNISKA})
+    val = _valj_rad(df, konf, f"tk_tab_{int(alla_sig)}")
+    st.caption("Prickarna i Momentum, Trend och Timing visar varje signal i gruppen (🟢 grön · ⚪ neutral · 🔴 röd · ▫️ saknas) – "
+               "håll muspekaren över rubriken för vilka. Klicka på en rad för diagram och detaljer.")
+
+    # 5. Detaljer för vald aktie
     r = visa[val[0]] if val else visa[0]
     st.divider()
-    st.markdown(f"### {html.escape(r['namn'])} <span style='font-size:16px;color:#5B6577'>({r['ticker']}) · teknisk poäng "
-                f"{r['poang']:+d} av {r['n_signaler']}</span>", unsafe_allow_html=True)
+    st.markdown(f"### {html.escape(r['namn'])} <span style='font-size:16px;color:#5B6577'>({r['ticker']})</span> "
+                f"<span style='font-size:14px;font-weight:700;padding:4px 10px;border-radius:999px;color:#FFFFFF;background:{r['lage_farg']}'>"
+                f"{html.escape(r['lage_text'])}</span>", unsafe_allow_html=True)
     v, h = st.columns([1.6, 1])
     with v:
         tv.diagram(r["ticker"], hojd=560)
-        c = st.columns(2)
-        c[0].link_button("Öppna i Aktieanalys", f"?ticker={r['ticker']}&vy=teknisk")
-        with c[1]:
+        c = st.columns(3)
+        c[0].button("📄 Aktieanalys", key="tk_oppna", on_click=_oppna, args=(r["ticker"], "oversikt"))
+        c[1].button("📈 Full teknisk analys", key="tk_tek", on_click=_oppna, args=(r["ticker"], "teknisk"))
+        with c[2]:
             _bevaka_knapp(r["ticker"], listor, "tk")
     with h:
+        g = st.columns(3)
+        for kol, (rub, gr) in zip(g, [("Momentum", "Momentum"), ("Trend", "Trend"), ("Timing", "Timing")]):
+            gron, rod, n = SG.gruppsumma(r["signaler"], gr)
+            kol.markdown(f"<div class='pi-kpi'><div class='t'>{rub}</div><div class='v'>{gron}/{n}</div><div class='s'>gröna"
+                         f"{f' · {rod} röda' if rod else ''}</div></div>", unsafe_allow_html=True)
+        st.markdown(f"**Teknisk poäng {r['poang']:+d} av {r['n_signaler']}**")
         _signalpanel(r["signaler"], SG.TEKNISKA)
 
 
@@ -371,9 +444,9 @@ def _flik_fundamenta(tek_rader, listor):
             vy = _segment("Visa", ["Betyg och signaler", "Nyckeltal"], "fu_vy")
         sortera = c2.selectbox("Sortera", ["Fundamenta", "Vinst", "Kvalitet", "Värdering", "Risk"], key="fu_sort", label_visibility="collapsed")
         bara = c3.toggle("Bara träffar", value=bool(n_filter), key="fu_bara", disabled=not n_filter)
-        visa = tr if (n_filter and bara) else urval
+        visa = _sokfilter(tr if (n_filter and bara) else urval, "fu_sok")
         if not visa:
-            st.info("Inget bolag klarar alla filter.")
+            st.info("Inget bolag matchar.")
             return
         visa = sorted(visa, key=lambda r: -(r["betyg"].get(sortera) or 0))
         if vy == "Betyg och signaler":
@@ -413,8 +486,8 @@ def _flik_fundamenta(tek_rader, listor):
                                     (_pct(nt[x], 1, False) if N.MATT[x][2] == "pct" else f"{nt[x]:.1f}".replace(".", ","))} for x in nyck]),
                      hide_index=True, width="stretch")
         c = st.columns(3)
-        c[0].link_button("Aktieanalys", f"?ticker={r['ticker']}")
-        c[1].link_button("Fair value", f"?ticker={r['ticker']}&vy=fairvalue")
+        c[0].button("📄 Aktieanalys", key="fu_oppna", on_click=_oppna, args=(r["ticker"], "oversikt"))
+        c[1].button("💰 Fair value", key="fu_fv", on_click=_oppna, args=(r["ticker"], "fairvalue"))
         with c[2]:
             _bevaka_knapp(r["ticker"], listor, "fu")
     with h:

@@ -33,6 +33,8 @@ SIGNALER = {
             "Wilder (1978); Connors & Alvarez (2009) om korta svackor i upptrend"),
     "macd": ("MACD", "Oscillatorer", "MACD (12, 26, 9). Grön när MACD-linjen ligger över signallinjen och histogrammet stiger, eller korsat upp senaste 5 dagarna. Röd när den ligger under och histogrammet faller.",
              "Appel (1979); svagt stöd ensam – bäst som bekräftelse"),
+    "candle": ("Candlestick", "Candlesticks", "Senaste mönstret de 3 senaste dagarna. Grön vid Hammer eller Bullish engulfing, röd vid Shooting star eller Bearish engulfing. Doji = osäkerhet (neutral). Starkast vid ett stöd eller motstånd.",
+               "Nison (1991); Marshall, Young & Rose (2006) – svagt stöd ensam, använd som bekräftelse"),
     "marknad": ("Marknad", "Marknad och sektor", "Grön när index ligger över sitt 200-dagars medelvärde, röd under.",
                 "Faber (2007)"),
     "sektor": ("Sektor", "Marknad och sektor", "Global sektortrend (amerikansk sektorfond som mått): grön över SMA 200 och starkare än S&P 500 senaste 3 månaderna, röd under SMA 200 och svagare.",
@@ -44,8 +46,9 @@ SIGNALER = {
     "insider": ("Insiderköp", "Rapporter och analytiker", "Grön om insiders köpt fler gånger än de sålt senaste 12 månaderna. Försäljningar ger ingen röd signal – insiders säljer av många skäl.",
                 "Lakonishok & Lee (2001), Cohen, Malloy & Pomorski (2012)"),
 }
-GRUPPER = ["Momentum", "Trend", "Timing", "Oscillatorer", "Marknad och sektor", "Rapporter och analytiker"]
-TEKNISKA = ["rs", "mom", "hog52", "sma", "stod", "reversal", "volym", "rsi", "macd", "marknad"]
+GRUPPER = ["Momentum", "Trend", "Timing", "Oscillatorer", "Candlesticks", "Marknad och sektor", "Rapporter och analytiker"]
+TEKNISKA = ["rs", "mom", "hog52", "sma", "stod", "reversal", "volym", "rsi", "macd", "candle", "marknad"]
+TEKNISKA_GRUPPER = ["Momentum", "Trend", "Timing", "Oscillatorer", "Candlesticks", "Marknad och sektor"]
 FUNDAMENTALA = ["sektor", "rapport", "revision", "insider"]
 
 
@@ -169,6 +172,19 @@ def berakna(d: dict, index_kurs: pd.Series | None = None, sektor_kurs: pd.Series
                ("Över" if over else "Under") + " signallinjen, histogrammet " + ("stiger" if stiger else "faller"))
         ut["macd"] = _ut(st_m, float(hist.iloc[-1] / pris), txt)
         ut["macd"]["over"], ut["macd"]["korsupp"] = over, korsupp
+    # Candlestick-mönster senaste 3 dagarna
+    if all(k in df for k in ("Open", "High", "Low")):
+        try:
+            cd = I.candles(df, 3)
+        except Exception:
+            cd = pd.DataFrame()
+        if len(cd):
+            tydliga = cd[cd["riktning"] != "Neutral"]
+            rad = (tydliga if len(tydliga) else cd).iloc[-1]
+            st_c = {"Positiv": 1, "Negativ": -1}.get(rad["riktning"], 0)
+            ut["candle"] = _ut(st_c, rad["monster"], f"{rad['monster']} {pd.Timestamp(rad['datum']).date()}")
+        else:
+            ut["candle"] = _ut(0, None, "Inget mönster senaste 3 dagarna")
     # Marknad
     tl = trendlage(index_kurs)
     if tl is not None:
@@ -254,3 +270,27 @@ def marknadstrend(index_kurs: pd.Series | None) -> dict | None:
     return {"trend": trend, "farg": farg, "pris": pris, "avst200": pris / s200 - 1, "avst50": pris / s50 - 1, "lutning": lut,
             "m1": _avk(c, 21), "m3": _avk(c, 63), "m12": _avk(c, 252), "rsi": float(I.rsi(c).iloc[-1]),
             "datum": c.index[-1]}
+
+
+def klartext(sig: dict) -> tuple:
+    """Läget i klartext utifrån signalerna. Returnerar (text, färg)."""
+    st_ = lambda k: (sig.get(k) or {}).get("status")
+    rsi = (sig.get("rsi") or {}).get("varde")
+    if st_("sma") == -1:
+        return ("Nedtrend – undvik", "#B42318") if (rsi is None or rsi > 30) else ("Nedtrend · översåld", "#C2410C")
+    if rsi is not None and rsi > 70:
+        return "Upptrend · överköpt", "#A16207"
+    if st_("hog52") == 1 and st_("volym") == 1:
+        return "Utbrott nära toppen", "#0F766E"
+    if st_("sma") == 1 and (st_("reversal") == 1 or (rsi is not None and rsi < 45) or st_("stod") == 1):
+        return "Upptrend · svacka (köpläge)", "#0F766E"
+    if st_("sma") == 1:
+        return "Upptrend", "#2F8F83"
+    return "Sidled / osäker", "#6B7280"
+
+
+def gruppsumma(sig: dict, grupp: str) -> tuple:
+    """(gröna, röda, antal med data) för en grupp tekniska signaler."""
+    k = [x for x in TEKNISKA if SIGNALER[x][1] == grupp]
+    st_ = [sig[x]["status"] for x in k if x in sig and sig[x]["status"] is not None]
+    return sum(1 for v in st_ if v == 1), sum(1 for v in st_ if v == -1), len(k)
