@@ -6,10 +6,11 @@ import betyg
 import data
 import fundamenta as F
 import vy_bolag
+import vy_strategier
 import vy_teknisk
 
 FLIK_FRAN_URL = {"oversikt": 0, "lonsamhet": 1, "vardering": 6, "fairvalue": 6, "tillvaxt": 3, "finansiell": 4,
-                 "utdelning": 5, "teknisk": 7}
+                 "utdelning": 5, "teknisk": 7, "strategier": 8}
 
 
 def _sv(x, dec=1):
@@ -57,9 +58,13 @@ def visa(ticker, wacc, tg, scen):
     if dagar is not None and dagar > 120:
         st.warning(f"Senaste rapporten är {dagar} dagar gammal. En ny rapport kan ha släppts som Yahoo ännu inte lagt in.")
 
-    VYER = vy_bolag.FLIKAR + ["Teknisk analys"]
+    VYER = vy_bolag.FLIKAR + ["Teknisk analys", "Strategier"]
     _vy_start = FLIK_FRAN_URL.get(st.query_params.get("vy", ""), 0)
     vy = st.radio("Vy", VYER, index=_vy_start, horizontal=True, label_visibility="collapsed", key="aktie_vy")
+    if vy == "Strategier":
+        vy_strategier.aktie(d, index_kurs(betyg.indexkod(d["ticker"])))
+        st.caption("Utbildning och analysverktyg, inte finansiell rådgivning.")
+        return
     if vy == "Teknisk analys":
         vy_teknisk.visa(d, g, r)
         st.caption("Data från Yahoo Finance via yfinance – gratis, för eget bruk, utan garanti för korrekthet. "

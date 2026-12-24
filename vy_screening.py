@@ -14,12 +14,13 @@ import screening as S
 import signaler as SG
 import sokruta
 import tv
+import vy_strategier
 
 STANDARDKOLUMNER = ["pe", "ps", "rev_g", "eps_g", "ebit_m", "roe", "roic", "ev_ebit", "nd_ebitda", "direkt"]
 GRON, ROD, GUL, GRA = "#0F766E", "#B42318", "#A16207", "#9AA3B2"
 MAX_FUND = 60
 AKTIE = "📄 Aktieanalys"
-FLIKNAMN = {"teknisk": "Teknisk analys", "fairvalue": "Fair value", "oversikt": "Översikt"}
+FLIKNAMN = {"teknisk": "Teknisk analys", "fairvalue": "Fair value", "oversikt": "Översikt", "strategier": "Strategier"}
 
 
 def _oppna(ticker, flik="oversikt"):
@@ -542,11 +543,14 @@ def visa():
     if not rader:
         st.error("Ingen kursdata kunde hämtas.")
         return
-    f1, f2 = st.tabs(["📈 Teknisk analys", "📊 Fundamenta"])
+    f1, f2, f3 = st.tabs(["📈 Teknisk analys", "📊 Fundamenta", "🎯 Strategier"])
     with f1:
         _flik_teknisk(rader, listor)
     with f2:
         _flik_fundamenta(rader, listor)
+    with f3:
+        vy_strategier.flik(marknad, [r["ticker"] for r in rader], namnkarta, kurser, idx,
+                           M.MARKNADER[marknad]["indexnamn"] if marknad in M.MARKNADER else "", listor)
     if listor:
         with st.expander("Hantera bevakningslistor"):
             for n, t in listor.items():
