@@ -9,6 +9,7 @@ import streamlit as st
 
 import data
 import vy_aktie
+import vy_listor
 import vy_screening
 import vy_portfolj
 import vy_backtest
@@ -71,10 +72,10 @@ if lage == "Portfölj":
 
 # ---------- Screening: sök en aktie eller screena en marknad ----------
 
-MARKNAD, AKTIE = "🌍 Screena marknad", "📄 Aktieanalys"
+MARKNAD, AKTIE, LISTOR = "🌍 Screena marknad", "📄 Aktieanalys", "📋 Listor"
 if "sc_lage" not in st.session_state:
     fran_url = st.query_params.get("ticker", "").strip()
-    st.session_state["sc_lage"] = AKTIE if (fran_url or _qvy in vy_aktie.FLIK_FRAN_URL) else MARKNAD
+    st.session_state["sc_lage"] = AKTIE if (fran_url or _qvy in vy_aktie.FLIK_FRAN_URL) else (LISTOR if _qvy == "listor" else MARKNAD)
     if fran_url:
         traffar = sokruta._sorterad(sok(fran_url))
         exakt = [t for t in traffar if t[0] and t[0].upper() == fran_url.upper()]
@@ -89,14 +90,18 @@ with k1:
         st.session_state["sc_lage"] = AKTIE
 with k2:
     try:
-        st.segmented_control("Läge", [MARKNAD, AKTIE], key="sc_lage", label_visibility="hidden")
+        st.segmented_control("Läge", [MARKNAD, LISTOR, AKTIE], key="sc_lage", label_visibility="hidden")
     except Exception:
-        st.radio("Läge", [MARKNAD, AKTIE], key="sc_lage", horizontal=True, label_visibility="hidden")
+        st.radio("Läge", [MARKNAD, LISTOR, AKTIE], key="sc_lage", horizontal=True, label_visibility="hidden")
 if not st.session_state.get("sc_lage"):
     st.session_state["sc_lage"] = MARKNAD
 
 if st.session_state["sc_lage"] == MARKNAD:
     vy_screening.visa()
+    st.caption(FOT)
+    st.stop()
+if st.session_state["sc_lage"] == LISTOR:
+    vy_listor.visa()
     st.caption(FOT)
     st.stop()
 

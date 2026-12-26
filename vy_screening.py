@@ -15,6 +15,7 @@ import signaler as SG
 import sokruta
 import tv
 import vy_strategier
+import signalcenter as SC
 
 STANDARDKOLUMNER = ["pe", "ps", "rev_g", "eps_g", "ebit_m", "roe", "roic", "ev_ebit", "nd_ebitda", "direkt"]
 GRON, ROD, GUL, GRA = "#0F766E", "#B42318", "#A16207", "#9AA3B2"
@@ -358,7 +359,13 @@ def _flik_teknisk(rader, listor):
                 f"{html.escape(r['lage_text'])}</span>", unsafe_allow_html=True)
     v, h = st.columns([1.6, 1])
     with v:
-        tv.diagram(r["ticker"], hojd=560)
+        egen = st.session_state.get("sc_egna_index", {}).get(r["ticker"])
+        if egen is not None:
+            st.line_chart(egen["Close"].iloc[-500:], height=420)
+            st.caption("Egen beräkning: likaviktat kursindex (snittet av medlemmarnas dagliga kursförändring, utan utdelningar). "
+                       "Aktieanalys finns inte för egna index.")
+        else:
+            tv.diagram(r["ticker"], hojd=560)
         c = st.columns(3)
         c[0].button("📄 Aktieanalys", key="tk_oppna", on_click=_oppna, args=(r["ticker"], "oversikt"))
         c[1].button("📈 Full teknisk analys", key="tk_tek", on_click=_oppna, args=(r["ticker"], "teknisk"))
@@ -497,38 +504,138 @@ def _flik_fundamenta(tek_rader, listor):
 
 # ---------- Huvudvyn ----------
 
+INDEXVAL, SCVAL = "📊 Index och råvaror", "📋 Signalcenter-lista"
+MAX_LISTA = 600
+USA_SEKTORER = {"XLK": "Teknik (S&P 500 Information Technology)", "XLF": "Finans (Financials)", "XLV": "Hälsovård (Health Care)",
+                "XLE": "Energi (Energy)", "XLI": "Industri (Industrials)", "XLY": "Sällanköp (Consumer Discretionary)",
+                "XLP": "Dagligvaror (Consumer Staples)", "XLU": "Kraftförsörjning (Utilities)", "XLB": "Material (Materials)",
+                "XLRE": "Fastigheter (Real Estate)", "XLC": "Kommunikation (Communication Services)"}
+BREDA_RESERV = {"^GSPC": "S&P 500", "^NDX": "Nasdaq 100", "^DJI": "Dow Jones", "^RUT": "Russell 2000", "^OMX": "OMXS30",
+                "^OMXSPI": "OMX Stockholm PI", "OSEBX.OL": "Oslo Børs Benchmark", "^OMXC25": "OMXC25", "^GDAXI": "DAX",
+                "^FTSE": "FTSE 100", "^FCHI": "CAC 40", "^STOXX50E": "Euro Stoxx 50", "^N225": "Nikkei 225", "^HSI": "Hang Seng"}
+SVENSKA_STORLEKAR = ["OMXSPI", "Large Cap", "Mid Cap", "Small Cap", "First North"]
+
+
+def _indexurval(reg):
+    grupper = ["Globala index", "USA:s sektorer", "Sverige: Large, Mid och Small Cap", "Råvaror", "Kryptovaluta", "Valutapar", "ETF"]
+    if reg is None:
+        grupper = ["Globala index", "USA:s sektorer"]
+    try:
+        valda = st.pills("Vad vill du screena?", grupper, selection_mode="multi", default=["Globala index", "USA:s sektorer"],
+                         key="sc_indexgrupper")
+    except Exception:
+        valda = st.multiselect("Vad vill du screena?", grupper, default=["Globala index", "USA:s sektorer"], key="sc_indexgrupper")
+    valda = valda or ["Globala index"]
+    namnkarta, egna = {}, {}
+    for g in valda:
+        if g == "Globala index":
+            namnkarta.update(reg.globala_med_symbol() if reg else BREDA_RESERV)
+        elif g == "USA:s sektorer":
+            namnkarta.update({t: f"🇺🇸 {n}" for t, n in USA_SEKTORER.items()})
+        elif g.startswith("Sverige"):
+            for l in SVENSKA_STORLEKAR:
+                if l in reg.borslistor:
+                    t = f"LIKA:{l}"
+                    namnkarta[t] = f"🇸🇪 {l} likaviktat (egen beräkning, {reg.borslistor[l]['antal']} aktier)"
+                    egna[t] = l
+        else:
+            typ = {"Råvaror": ["Råvaror"], "Kryptovaluta": ["Kryptovaluta"], "Valutapar": ["Valutapar"], "ETF": ["ETF"]}[g]
+            namnkarta.update(reg.instrument_av_typ(typ))
+    st.caption("USA:s sektorer mäts med sektorfonderna (SPDR), som följer S&P 500:s sektorindex. Svenska Large, Mid och Small Cap "
+               "räknas fram från din Signalcenter-export (likaviktat, utan utdelning) – första gången tar det upp till en minut.")
+    return f"📊 {', '.join(valda)}", list(namnkarta), namnkarta, egna
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _egna_index(egna: dict):
+    reg = SC.register()
+    ut = {}
+    for t, l in egna.items():
+        medl = tuple(sorted(reg.lista_symboler(l)))
+        k = vy_strategier._kurser(medl)
+        ser = {s: df["Close"] for s, df in k.items() if df is not None and "Close" in df and len(df) > 50}
+        if not ser:
+            continue
+        p = pd.DataFrame(ser).sort_index()
+        ret = p.pct_change(fill_method=None).clip(-0.5, 1.0)
+        snitt = ret.mean(axis=1, skipna=True).fillna(0)
+        antal = ret.notna().sum(axis=1)
+        snitt = snitt[antal >= max(5, int(0.3 * len(ser)))]
+        close = 100 * (1 + snitt).cumprod()
+        ut[t] = pd.DataFrame({"Close": close})
+    return ut
+
+
+def _hemmamarknad(tickers):
+    if not tickers:
+        return None
+    from collections import Counter
+    c = Counter(M.marknad_for(t) for t in tickers)
+    m, n = c.most_common(1)[0]
+    return m if m in M.MARKNADER and n >= 0.8 * len(tickers) else None
+
+
 def visa():
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown("<div style='font-size:34px;font-weight:800;color:#0E1726'>Screening</div>"
                 "<div style='color:#5B6577;margin-bottom:10px'>Välj marknad – se dess trend – screena tekniskt på hela marknaden och "
                 "fundamentalt på de bästa.</div>", unsafe_allow_html=True)
     listor = _las_listor()
-    alternativ = [f"{m['flagga']} {n}" for n, m in M.MARKNADER.items()] + (["⭐ Bevakningslista"] if listor else [])
-    val = _segment("Marknad", alternativ, "sc_marknad", default=st.session_state.get("sc_marknad_senast", alternativ[0]))
+    reg = SC.register()
+    alternativ = ([f"{m['flagga']} {n}" for n, m in M.MARKNADER.items()] + [INDEXVAL] + ([SCVAL] if reg else [])
+                  + (["📋 Mitt urval"] if st.session_state.get("sc_urval") else []) + (["⭐ Bevakningslista"] if listor else []))
+    forval = st.session_state.get("sc_marknad_senast", alternativ[0])
+    val = _segment("Marknad", alternativ, "sc_marknad", default=forval if forval in alternativ else alternativ[0])
     st.session_state["sc_marknad_senast"] = val
+    egna, idx_fast, ar_index = {}, None, False
     if val == "⭐ Bevakningslista":
         lnamn = st.selectbox("Lista", list(listor), key="sc_lista_val")
         marknad, tickers, namnkarta = f"⭐ {lnamn}", list(listor[lnamn]), {t: M.namn(t) for t in listor[lnamn]}
+    elif val == INDEXVAL:
+        marknad, tickers, namnkarta, egna = _indexurval(reg)
+        ar_index = True
+    elif val == SCVAL:
+        lnamn = st.selectbox("Lista från Signalcenter", reg.screeninglistor(), key="sc_sclista",
+                             help="Börslistor, aktier kopplade till globala index och urvalsfiler från din export. Bara aktier med symbol screenas.")
+        namnkarta = reg.lista_symboler(lnamn)
+        if len(namnkarta) > MAX_LISTA:
+            st.caption(f"Listan har {len(namnkarta)} aktier – de första {MAX_LISTA} i listans ordning screenas. "
+                       "Filtrera i läget 📋 Listor och välj ”Screena aktierna i urvalet” för ett eget urval.")
+            namnkarta = dict(list(namnkarta.items())[:MAX_LISTA])
+        marknad, tickers = f"📋 {lnamn}", list(namnkarta)
+    elif val == "📋 Mitt urval":
+        namnkarta = st.session_state["sc_urval"]
+        marknad, tickers = "📋 Mitt urval", list(namnkarta)
     else:
         marknad = val.split(" ", 1)[1]
         namnkarta = M.MARKNADER[marknad]["bolag"]
         tickers = list(namnkarta)
+    # Listor som helt hör till en marknad får marknadens index och trend
+    hemma = _hemmamarknad(tickers) if marknad not in M.MARKNADER and not ar_index else None
     with st.expander("Marknadsöversikt – trenden på alla marknader", expanded=True):
         trender = _marknadsoversikt(marknad)
         st.caption("Upptrend = index över stigande SMA 200 · Nedtrend = under fallande SMA 200 · Sidled = blandat.")
-    _banner(marknad, len(tickers), trender.get(marknad) if marknad in M.MARKNADER else None)
+    _banner(marknad, len(tickers), trender.get(marknad) if marknad in M.MARKNADER else (trender.get(hemma) if hemma else None))
 
     nyckel = (marknad, tuple(tickers))
-    if st.button(f"▶ Kör screening – {marknad} ({len(tickers)} bolag)", type="primary"):
+    if st.button(f"▶ Kör screening – {marknad} ({len(tickers)} {'instrument' if ar_index else 'bolag'})", type="primary"):
         st.session_state["sc_kor"] = nyckel
         st.session_state.pop("fu_kor", None)
     if st.session_state.get("sc_kor") != nyckel:
         st.info("Klicka på Kör screening. Den tekniska screeningen av en hel marknad tar 10–30 sekunder.")
         return
     with st.spinner("Hämtar kurser för hela marknaden …"):
-        kurser = _kurser(tuple(tickers))
+        verkliga = tuple(t for t in tickers if t not in egna)
+        kurser = dict(_kurser(verkliga)) if verkliga else {}
+        if egna:
+            kurser.update(_egna_index(egna))
+            st.session_state["sc_egna_index"] = {t: kurser[t] for t in egna if t in kurser}
         if marknad in M.MARKNADER:
             _, idx = _marknadsindex(marknad)
+        elif hemma:
+            _, idx = _marknadsindex(hemma)
+        elif ar_index:
+            idx = _index("^GSPC")
         else:
             idx = None
         rader = []
@@ -543,14 +650,20 @@ def visa():
     if not rader:
         st.error("Ingen kursdata kunde hämtas.")
         return
+    if ar_index:
+        st.caption("Relativ styrka för index, råvaror och övriga instrument mäts mot S&P 500.")
     f1, f2, f3 = st.tabs(["📈 Teknisk analys", "📊 Fundamenta", "🎯 Strategier"])
     with f1:
         _flik_teknisk(rader, listor)
     with f2:
-        _flik_fundamenta(rader, listor)
+        if ar_index:
+            st.info("Fundamenta finns inte för index, råvaror, valutor och krypto – använd Teknisk analys och Strategier.")
+        else:
+            _flik_fundamenta(rader, listor)
     with f3:
-        vy_strategier.flik(marknad, [r["ticker"] for r in rader], namnkarta, kurser, idx,
-                           M.MARKNADER[marknad]["indexnamn"] if marknad in M.MARKNADER else "", listor)
+        mk = marknad if marknad in M.MARKNADER else hemma
+        vy_strategier.flik(marknad, [r["ticker"] for r in rader], namnkarta, kurser, None if ar_index else idx,
+                           M.MARKNADER[mk]["indexnamn"] if mk in M.MARKNADER else "", listor)
     if listor:
         with st.expander("Hantera bevakningslistor"):
             for n, t in listor.items():
